@@ -228,6 +228,13 @@ def cut(a):
     print(f"\nOK: work/cut.mp4 {nd:.1f}s  -> now write work/timeline.json (see CLAUDE.md), then: python scripts/montaj.py motion")
 
 
+def browser_flag():
+    # Use a pre-installed headless Chrome when present (Remotion's own download host may be blocked).
+    import glob
+    hits = sorted(glob.glob("/opt/pw-browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"))
+    return [f"--browser-executable={hits[-1]}"] if hits else []
+
+
 def motion(a):
     import shutil
     tl = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
@@ -243,7 +250,7 @@ def motion(a):
     name = a.name or "montaj"
     raw = WORK / f"{name}_raw.mp4"
     subprocess.run([npx, "remotion", "render", "src/index.ts", "Montage", str(raw), f"--props={WORK / 'timeline.final.json'}",
-                    "--codec=h264", "--crf=18", f"--concurrency={a.concurrency}", "--log=warn"], check=True, cwd=MOTION)
+                    "--codec=h264", "--crf=18", f"--concurrency={a.concurrency}", "--log=warn"] + browser_flag(), check=True, cwd=MOTION)
     out = OUT / f"{name}.mp4"
     if raw.stat().st_size > 95e6:  # keep under GitHub's 100 MB
         vbit = int(95 * 8192 / tl["duration"] - 200)
