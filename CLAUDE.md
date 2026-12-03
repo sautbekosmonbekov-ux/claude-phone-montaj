@@ -56,6 +56,14 @@ Use SIMPLE mode (`render`) only if the user asks for "жөн гана субти
    - Something visual every 3–6 s (text / pill / cursor / zoom); events must not overlap except `zoom`.
    - One accent colour per video (`#FFD21F` yellow default; `#1E7BFF` blue, `#FF7A1A` orange, `#7CFF4F` lime, `#B44CFF` violet).
    - Last 2–3 s: a short CTA pill (e.g. «Шилтеме профилде 👆») or nothing.
+   - **Never cover the product.** If the person holds or shows a product (clothes, food, a phone, a car…), find where it is
+     (look at 2–3 frames of `work/cut.mp4`) and put `text` above it — usually `y` 0.40–0.48, between the face and the product —
+     or use small `pill`s at the side. Same for the face: nothing between `y` 0.15 and 0.35 if the face is there.
+   - Line width: at most ~12 characters for a `big` word line; long words go `mid`. The renderer shrinks lines that are too wide,
+     but short lines look better.
+   - Never invent facts: no phone numbers, prices, addresses or promises the user did not say or write.
+     A pill like «Заказ — төмөнкү номерге» is only allowed if the number itself is shown too.
+   - `zoom` max 1.15 (the user dislikes strong zoom).
 5. `python scripts/montaj.py motion --name <short-latin-name>` (≈2–5 min for 30–60 s of video).
 6. Check 3–4 frames: `ffmpeg -ss <t> -i output/<name>.mp4 -frames:v 1 work/check_<t>.jpg` and look at them
    (text readable, not on the face, nothing cut off). Fix `timeline.json` and re-run step 5 if needed.

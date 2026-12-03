@@ -47,7 +47,17 @@ const KineticText: React.FC<{ ev: TextEv; accent: string; name: string }> = ({ e
   const { width, height } = useVideoConfig();
   const total = Math.round(ev.d * fps);
   const unit = width / 1080;
-  const sizes = { big: 128 * unit, mid: 82 * unit, small: 50 * unit };
+  const base = { big: 128, mid: 82, small: 50 };
+  // Auto-fit: estimate each line's width and shrink the whole block so nothing goes off screen (max 88% width).
+  const charW = (wd: Word) => {
+    const s = wd.s ?? "mid";
+    const k = wd.script ? 0.45 * 1.35 : s === "big" ? 0.74 : s === "mid" ? 0.62 : 0.55;
+    return k * base[s];
+  };
+  const lineW = (line: Word[]) => line.reduce((a, wd) => a + wd.w.length * charW(wd), 0) + (line.length - 1) * 18;
+  const widest = Math.max(1, ...ev.lines.map(lineW));
+  const fit = Math.min(1, 950 / widest);
+  const sizes = { big: base.big * fit * unit, mid: base.mid * fit * unit, small: base.small * fit * unit };
   let idx = 0;
   const fade = outFade(f, total);
   return (
@@ -184,7 +194,7 @@ const zoomAt = (sec: number, events: Ev[]) => {
   for (const e of events) {
     if (e.type !== "zoom") continue;
     const k = interpolate(sec, [e.t, e.t + 0.35, e.t + e.d - 0.35, e.t + e.d], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.inOut(Easing.cubic) });
-    if (k > 0) { s = 1 + ((e.scale ?? 1.15) - 1) * k; ox = e.x ?? 0.5; oy = e.y ?? 0.4; }
+    if (k > 0) { s = 1 + (Math.min(e.scale ?? 1.12, 1.15) - 1) * k; ox = e.x ?? 0.5; oy = e.y ?? 0.4; }
   }
   return { s, ox, oy };
 };
