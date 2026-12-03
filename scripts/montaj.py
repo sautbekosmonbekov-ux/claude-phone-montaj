@@ -140,7 +140,7 @@ def ass_time(t):
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
-def build_ass(lines, w, h, style, pos):
+def build_ass(lines, w, h, style, pos, handle="", dur=0.0):
     base, active = STYLES[style]
     size = round(h * 0.058)
     margin_v = round(h * (1 - pos))
@@ -153,6 +153,7 @@ WrapStyle: 2
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Cap,Montserrat Black,{size},{base},{base},&H00000000,&H64000000,0,1,0,0,100,100,0,0,1,{max(3, size // 14)},{max(2, size // 22)},2,60,60,{margin_v},1
+Style: Tag,Montserrat Black,{round(size * 0.55)},&H30FFFFFF,&H30FFFFFF,&H60000000,&H00000000,0,1,0,0,100,100,0,0,1,{max(2, size // 28)},0,8,60,60,{round(h * 0.13)},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -171,6 +172,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             pop = "{\\fscx108\\fscy108\\t(0,90,\\fscx100\\fscy100)}" if i == 0 else ""
             ev.append(f"Dialogue: 0,{ass_time(t)},{ass_time(t + d)},Cap,,0,0,0,,{pop}{' '.join(parts)}")
             t += d
+    if handle:  # author's name, small and semi-transparent, for the whole video
+        ev.append(f"Dialogue: 1,{ass_time(0)},{ass_time(dur + 1)},Tag,,0,0,0,,{handle}")
     return head + "\n".join(ev) + "\n"
 
 
@@ -185,8 +188,8 @@ def render(a):
     if lines and not a.no_cut:  # start on the first word, end right after the last one
         iv = [(max(s, lines[0]["s"] - 0.1), e) for s, e in iv]
     cut_lines = [{"text": l["text"], "s": remap(l["s"], iv), "e": remap(l["e"], iv)} for l in lines]
-    (WORK / "subs.ass").write_text(build_ass(cut_lines, w, h, a.style, a.pos), encoding="utf-8")
     new_dur = sum(e - s for s, e in iv)
+    (WORK / "subs.ass").write_text(build_ass(cut_lines, w, h, a.style, a.pos, a.handle, new_dur), encoding="utf-8")
 
     sel = "+".join(f"between(t,{s},{e})" for s, e in iv)
     vf = f"select='{sel}',setpts=N/FRAME_RATE/TB,subtitles=work/subs.ass:fontsdir=fonts"
@@ -217,6 +220,7 @@ if __name__ == "__main__":
     pr.add_argument("--style", default="yellow", choices=list(STYLES))
     pr.add_argument("--pos", type=float, default=0.72, help="subtitle height (0 top … 1 bottom)")
     pr.add_argument("--name", default="")
+    pr.add_argument("--handle", default="", help="author name shown at the top, e.g. @name")
     a = p.parse_args()
     if a.cmd == "prepare" and not (a.url or a.file):
         sys.exit("--url же --file керек")
