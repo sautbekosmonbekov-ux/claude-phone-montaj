@@ -31,10 +31,15 @@ def run(cmd):
 
 def probe(path):
     out = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                                   "stream=width,height:format=duration", "-of", "json", str(path)])
+                                   "stream=width,height:stream_side_data=rotation:format=duration",
+                                   "-of", "json", str(path)])
     j = json.loads(out)
     s = j["streams"][0]
-    return int(s["width"]), int(s["height"]), float(j["format"]["duration"])
+    w, h = int(s["width"]), int(s["height"])
+    rot = next((int(d.get("rotation", 0)) for d in s.get("side_data_list", []) if "rotation" in d), 0)
+    if abs(rot) % 180 == 90:  # phone videos: stored landscape, shown vertical (ffmpeg auto-rotates)
+        w, h = h, w
+    return w, h, float(j["format"]["duration"])
 
 
 # ---------------- stage 1 ----------------
@@ -43,8 +48,12 @@ def fetch(url):
     dst = INP / "source.mp4"
     m = re.search(r"/d/([\w-]{20,})", url) or re.search(r"[?&]id=([\w-]{20,})", url)
     if "drive.google.com" in url and m:
-        import gdown
-        gdown.download(id=m.group(1), output=str(dst), quiet=False)
+        # direct endpoint first: it needs no *.googleusercontent.com redirect (often blocked by the network policy)
+        subprocess.run(["curl", "-sS", "-L", "--fail", "-o", str(dst),
+                        f"https://drive.usercontent.google.com/download?id={m.group(1)}&export=download&confirm=t"])
+        if not dst.exists() or dst.stat().st_size < 10000 or b"<html" in dst.read_bytes()[:2000].lower():
+            import gdown
+            gdown.download(id=m.group(1), output=str(dst), quiet=False)
     else:
         run(["curl", "-L", "--fail", "-o", str(dst), url])
     if not dst.exists() or dst.stat().st_size < 10000:
@@ -54,10 +63,13 @@ def fetch(url):
 
 def transcribe(video, lang):
     from faster_whisper import WhisperModel
-    wav = WORK / "audio.wav"
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-ac", "1", "-ar", "16000", str(wav)])
+    import numpy as np
+    # decode with ffmpeg ourselves: faster-whisper's own decoder breaks with some PyAV versions
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(video), "-ac", "1", "-ar", "16000",
+                                   "-f", "f32le", "-"])
+    audio = np.frombuffer(raw, dtype=np.float32)
     model = WhisperModel(os.environ.get("WHISPER_MODEL", "small"), device="cpu", compute_type="int8")
-    segs, info = model.transcribe(str(wav), language=lang or None, word_timestamps=True, vad_filter=True)
+    segs, info = model.transcribe(audio, language=lang or None, word_timestamps=True, vad_filter=True)
     words = [{"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3)}
              for s in segs for w in (s.words or []) if w.word.strip()]
     print(f"language={info.language} words={len(words)}")
