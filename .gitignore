@@ -1,0 +1,5 @@
+input/*
+!input/.keep
+work/*
+!work/.keep
+__pycache__/
