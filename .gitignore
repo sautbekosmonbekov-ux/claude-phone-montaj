@@ -3,3 +3,5 @@ input/*
 work/*
 !work/.keep
 __pycache__/
+motion/node_modules/
+motion/public/cut.mp4

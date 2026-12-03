@@ -6,14 +6,17 @@ Stage 2  render  : cut pauses -> burn animated subtitles -> output/<name>.mp4 (u
 
   python scripts/montaj.py prepare --url "<Google Drive / direct link>" [--lang ru]
   python scripts/montaj.py prepare --file input/video.mp4
-  python scripts/montaj.py render [--no-cut] [--style yellow|blue|white] [--pos 0.72]
+  python scripts/montaj.py render [--no-cut] [--style yellow|blue|white] [--pos 0.72]   (simple subtitles)
+  python scripts/montaj.py cut  ->  write work/timeline.json  ->  python scripts/montaj.py motion --name x   (motion graphics)
 """
 import argparse, json, os, re, subprocess, sys
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 ROOT = Path(__file__).resolve().parent.parent
-WORK, INP, OUT, FONTS = ROOT / "work", ROOT / "input", ROOT / "output", ROOT / "fonts"
+WORK, INP, OUT = ROOT / "work", ROOT / "input", ROOT / "output"
+MOTION = ROOT / "motion"
+FONTS = MOTION / "public" / "fonts"
 for d in (WORK, INP, OUT):
     d.mkdir(exist_ok=True)
 
@@ -177,7 +180,7 @@ def render(a):
     new_dur = sum(e - s for s, e in iv)
 
     sel = "+".join(f"between(t,{s},{e})" for s, e in iv)
-    vf = f"select='{sel}',setpts=N/FRAME_RATE/TB,subtitles=work/subs.ass:fontsdir=fonts"
+    vf = f"select='{sel}',setpts=N/FRAME_RATE/TB,subtitles=work/subs.ass:fontsdir=motion/public/fonts"
     af = f"aselect='{sel}',asetpts=N/SR/TB"
     has_audio = bool(words)
     # bitrate so the file stays under ~95 MB (GitHub limit is 100 MB)
@@ -193,6 +196,64 @@ def render(a):
     print(f"\nOK: {out.relative_to(ROOT)}  {new_dur:.1f}s (original {dur:.1f}s)  {mb:.1f} MB")
 
 
+# ---------------- motion graphics (Remotion) ----------------
+def fps_of(path):
+    r = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+                                 "-of", "csv=p=0", str(path)], text=True).strip().strip(",")
+    n, d = (r.split("/") + ["1"])[:2]
+    f = float(n) / float(d or 1)
+    return 30 if f > 61 or f < 15 else round(f)
+
+
+def cut(a):
+    """Pauses removed, no subtitles -> work/cut.mp4 + timings on the new clock (cut_words.json, cut_lines.json)."""
+    src = INP / "source.mp4"
+    w, h, dur = probe(src)
+    words = json.loads((WORK / "words.json").read_text(encoding="utf-8"))
+    lines = json.loads((WORK / "lines.json").read_text(encoding="utf-8"))
+    iv = [(0.0, dur)] if a.no_cut else keep_intervals(words, dur)
+    if lines and not a.no_cut:
+        iv = [(max(s, lines[0]["s"] - 0.1), e) for s, e in iv]
+    sel = "+".join(f"between(t,{s},{e})" for s, e in iv)
+    audio = ["-af", f"aselect='{sel}',asetpts=N/SR/TB", "-c:a", "aac", "-b:a", "192k"] if words else ["-an"]
+    run(["ffmpeg", "-y", "-v", "warning", "-stats", "-i", str(src), "-vf", f"select='{sel}',setpts=N/FRAME_RATE/TB",
+         *audio, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", str(WORK / "cut.mp4")])
+    cw = [{"w": x["w"], "s": round(remap(x["s"], iv), 2), "e": round(remap(x["e"], iv), 2)} for x in words]
+    cl = [{"text": l["text"], "s": round(remap(l["s"], iv), 2), "e": round(remap(l["e"], iv), 2)} for l in lines]
+    (WORK / "cut_words.json").write_text(json.dumps(cw, ensure_ascii=False, indent=1), encoding="utf-8")
+    (WORK / "cut_lines.json").write_text(json.dumps(cl, ensure_ascii=False, indent=1), encoding="utf-8")
+    _, _, nd = probe(WORK / "cut.mp4")
+    meta = {"video": "cut.mp4", "width": w, "height": h, "fps": fps_of(src), "duration": round(nd, 2)}
+    (WORK / "cut_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    print(f"\nOK: work/cut.mp4 {nd:.1f}s  -> now write work/timeline.json (see CLAUDE.md), then: python scripts/montaj.py motion")
+
+
+def motion(a):
+    import shutil
+    tl = json.loads((WORK / "timeline.json").read_text(encoding="utf-8"))
+    meta = json.loads((WORK / "cut_meta.json").read_text(encoding="utf-8"))
+    for k, v in meta.items():
+        tl.setdefault(k, v)
+    tl["video"] = "cut.mp4"
+    (WORK / "timeline.final.json").write_text(json.dumps(tl, ensure_ascii=False), encoding="utf-8")
+    shutil.copy(WORK / "cut.mp4", MOTION / "public" / "cut.mp4")
+    npx = "npx.cmd" if os.name == "nt" else "npx"
+    if not (MOTION / "node_modules").exists():
+        subprocess.run(["npm.cmd" if os.name == "nt" else "npm", "install", "--no-audit", "--no-fund"], check=True, cwd=MOTION)
+    name = a.name or "montaj"
+    raw = WORK / f"{name}_raw.mp4"
+    subprocess.run([npx, "remotion", "render", "src/index.ts", "Montage", str(raw), f"--props={WORK / 'timeline.final.json'}",
+                    "--codec=h264", "--crf=18", f"--concurrency={a.concurrency}", "--log=warn"], check=True, cwd=MOTION)
+    out = OUT / f"{name}.mp4"
+    if raw.stat().st_size > 95e6:  # keep under GitHub's 100 MB
+        vbit = int(95 * 8192 / tl["duration"] - 200)
+        run(["ffmpeg", "-y", "-v", "warning", "-i", str(raw), "-c:v", "libx264", "-b:v", f"{vbit}k", "-c:a", "copy",
+             "-movflags", "+faststart", str(out)])
+    else:
+        run(["ffmpeg", "-y", "-v", "warning", "-i", str(raw), "-c", "copy", "-movflags", "+faststart", str(out)])
+    print(f"\nOK: {out.relative_to(ROOT)}  {tl['duration']:.1f}s  {out.stat().st_size / 1e6:.1f} MB")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -205,7 +266,12 @@ if __name__ == "__main__":
     pr.add_argument("--style", default="yellow", choices=list(STYLES))
     pr.add_argument("--pos", type=float, default=0.72, help="subtitle height (0 top … 1 bottom)")
     pr.add_argument("--name", default="")
+    pc = sub.add_parser("cut")
+    pc.add_argument("--no-cut", action="store_true")
+    pm = sub.add_parser("motion")
+    pm.add_argument("--name", default="")
+    pm.add_argument("--concurrency", default="4")
     a = p.parse_args()
     if a.cmd == "prepare" and not (a.url or a.file):
         sys.exit("--url же --file керек")
-    prepare(a) if a.cmd == "prepare" else render(a)
+    {"prepare": prepare, "render": render, "cut": cut, "motion": motion}[a.cmd](a)
