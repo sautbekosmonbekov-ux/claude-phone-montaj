@@ -34,10 +34,15 @@ def run(cmd):
 
 def probe(path):
     out = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                                   "stream=width,height:format=duration", "-of", "json", str(path)])
+                                   "stream=width,height:stream_side_data=rotation:format=duration", "-of", "json", str(path)])
     j = json.loads(out)
     s = j["streams"][0]
-    return int(s["width"]), int(s["height"]), float(j["format"]["duration"])
+    w, h = int(s["width"]), int(s["height"])
+    # Phone videos are often stored landscape with a rotation flag; ffmpeg applies it, so report the displayed size.
+    rot = next((int(float(d.get("rotation", 0))) for d in s.get("side_data_list", []) if "rotation" in d), 0)
+    if abs(rot) % 180 == 90:
+        w, h = h, w
+    return w, h, float(j["format"]["duration"])
 
 
 # ---------------- stage 1 ----------------
