@@ -1,0 +1,267 @@
+"""Вставки в выбранном стиле S4 «Бирюза и золото» (2026-11-09): по 3 варианта на каждый из 12 фрагментов.
+Добавлены иконки приложений в духе Apple (собственная отрисовка, без чужих логотипов). Субтитры — SF Pro белые, строки плотнее, без полоски.
+Запуск: python3 work/review/build_s4.py [F05 | F05_B ...] → frames4/*.jpg + variants.json (страница index.html)"""
+import json, pathlib, subprocess, sys
+
+ROOT = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from build_styles import CSS as BASE, ic, A, SPK, TEAL_BG  # noqa: E402
+
+CSS = BASE + """
+/* субтитры: строки ближе друг к другу (просьба 2026-11-09) */
+.sub { line-height:1.0; }
+.key { line-height:.92; margin-top:0; }
+/* иконки приложений в духе iOS */
+.app { position:relative; border-radius:22.4%; display:grid; place-items:center; flex:none;
+       box-shadow:0 2px 6px rgba(0,0,0,.08), 0 18px 40px rgba(0,0,0,.16); }
+.app svg { width:58%; height:58%; }
+.app .bd { position:absolute; right:-9%; top:-9%; min-width:36%; height:36%; padding:0 9%; border-radius:999px; background:#ff3b30; color:#fff;
+           display:grid; place-items:center; font-weight:600; box-shadow:0 4px 10px rgba(255,59,48,.35); }
+.app.msgs { background:linear-gradient(180deg,#67ff86,#0bbd2c); }
+.app.ai { background:linear-gradient(140deg,var(--teal) 0%,var(--teal-d) 55%,var(--gold) 100%); }
+.app.mail { background:linear-gradient(180deg,#1ea1ff,#0a64e8); }
+.app.wallet { background:#111; }
+.app.clock { background:#111; }
+.app.cal { background:#fff; flex-direction:column; place-items:initial; display:flex; align-items:center; }
+.app.cal i { font-style:normal; color:#ff3b30; font-weight:600; margin-top:12%; letter-spacing:.5px; }
+.app.cal b { color:#1d1d1f; font-weight:400; line-height:1; letter-spacing:-.04em; }
+.app.photos { background:#fff; overflow:hidden; }
+.app.photos .pt { position:absolute; left:50%; top:50%; width:20%; height:36%; border-radius:50%; transform-origin:50% 100%; mix-blend-mode:multiply; opacity:.9; }
+.lbl-app { margin-top:18px; font-size:34px; color:var(--ink-2); letter-spacing:-.2px; text-align:center; }
+.card4 { background:#fff; border-radius:44px; box-shadow:0 2px 8px rgba(0,0,0,.05), 0 36px 80px rgba(15,90,105,.16); }
+.row4 { display:flex; align-items:center; gap:26px; padding:30px 34px; }
+.row4 + .row4 { border-top:1px solid #eeeef0; }
+.strike2 { position:relative; display:inline-block; }
+.strike2:after { content:""; position:absolute; left:-10px; right:-10px; top:52%; height:6px; border-radius:3px; background:#ff3b30; transform:rotate(-3deg); }
+.btn4 { display:inline-flex; align-items:center; gap:22px; height:150px; padding:0 70px; border-radius:75px; font-size:60px; font-weight:600; letter-spacing:-1px;
+        color:#fff; background:linear-gradient(120deg,var(--teal),var(--teal-d)); box-shadow:0 24px 60px rgba(15,127,147,.35); }
+"""
+
+PETALS = ["#f9a52b", "#f6d32d", "#a4d65e", "#3fc3a0", "#4cb8e8", "#5b7ff0", "#b36de0", "#f05b8f"]
+
+
+def app(kind, w, badge=None, label=None, num="20", day="ПН"):
+    if kind == "cal":
+        inner = f'<i style="font-size:{w * .17:.0f}px">{day}</i><b style="font-size:{w * .52:.0f}px">{num}</b>'
+    elif kind == "photos":
+        inner = "".join(f'<div class="pt" style="background:{c};transform:translate(-50%,-100%) rotate({i * 45}deg)"></div>' for i, c in enumerate(PETALS))
+    elif kind == "clock":
+        inner = (f'<div style="width:82%;height:82%;border-radius:50%;background:#fff;position:relative">'
+                 f'<i style="position:absolute;left:49%;top:18%;width:3%;height:33%;background:#111;border-radius:2px"></i>'
+                 f'<i style="position:absolute;left:49%;top:49%;width:28%;height:3%;background:#111;border-radius:2px"></i>'
+                 f'<i style="position:absolute;left:48%;top:48%;width:5%;height:5%;border-radius:50%;background:#ff9f0a"></i></div>')
+    elif kind == "wallet":
+        inner = ('<div style="width:72%;display:flex;flex-direction:column;gap:0">' + "".join(
+            f'<div style="height:{w * .13:.0f}px;border-radius:{w * .04:.0f}px;background:{c};margin-top:-{w * .03:.0f}px"></div>'
+            for c in ["#30b0c7", "#ffd60a", "#34c759", "#ff9f0a", "#ff3b30"]) + "</div>")
+    else:
+        glyph = {"msgs": "chat", "ai": "sparkle", "mail": "mail"}[kind]
+        inner = ic(glyph, w * .58, "#fff")
+    b = f'<div class="bd" style="font-size:{w * .2:.0f}px">{badge}</div>' if badge else ""
+    a = f'<div class="app {kind}" style="width:{w}px;height:{w}px">{inner}{b}</div>'
+    if label:
+        a = f'<div style="display:flex;flex-direction:column;align-items:center">{a}<div class="lbl-app">{label}</div></div>'
+    return a
+
+
+def subs(fid, small="", key="", zoom=1.0, top=1130, gray=False):
+    st = f"transform:scale({zoom});transform-origin:50% 28%;" + ("filter:grayscale(1);" if gray else "")
+    s = f'<img class="full" src="{SPK.format(fid)}" style="{st}"><div class="dim"></div><div class="col" style="top:{top}px">'
+    if small:
+        s += f'<div class="sub">{small}</div>'
+    if key:
+        s += f'<div class="key">{key}</div>'
+    return s + "</div>"
+
+
+def frame(src, w, h, pos="50% 50%", rot=0, extra=""):
+    return f'<div class="frame" style="transform:rotate({rot}deg);{extra}"><img src="{src}" style="width:{w}px;height:{h}px;object-position:{pos}"></div>'
+
+
+def pill(text, icon_html="", style=""):
+    return f'<div class="pill" style="background:#fff;box-shadow:0 20px 50px rgba(15,90,105,.14);{style}">{icon_html}{text}</div>'
+
+
+def chat(photo=False, top=420):
+    m = (f'<div class="abs" style="left:60px;right:60px;top:{top}px;display:flex;flex-direction:column;gap:22px;align-items:flex-start">'
+         f'<div style="align-self:center;display:flex;align-items:center;gap:18px;margin-bottom:14px">{app("msgs", 84)}'
+         f'<span style="font-size:36px;font-weight:600;letter-spacing:-.4px">Клиент</span></div>'
+         f'<div class="msg in" style="background:#fff;box-shadow:0 10px 30px rgba(15,90,105,.10)">Хочу вау-картину в гостиную 🙏</div>')
+    if photo:
+        m += (f'<div class="msg in" style="padding:12px;background:#fff;box-shadow:0 10px 30px rgba(15,90,105,.10)">'
+              f'<img class="ph-photo" src="{A}before.jpg" style="width:540px;height:740px;border-radius:36px;object-position:50% 45%"></div>')
+    return TEAL_BG + m + "</div>"
+
+
+def video_full(src=f"{A}live_5.5.jpg"):
+    return (f'<img class="full" src="{src}" style="filter:blur(40px) brightness(.85);transform:scale(1.2)">'
+            f'<img src="{src}" style="position:absolute;left:0;top:420px;width:1080px;height:1080px"><div class="vign" style="position:absolute;inset:0;box-shadow:inset 0 0 200px 40px rgba(0,0,0,.35)"></div>')
+
+
+V = {}
+V["F01"] = [
+    ("A", "Крупная «20»", "Светлый фон с бирюзой и золотом: «всего за», крупная «20» с градиентом, «минут» (как на доске стилей).",
+     TEAL_BG + '<div class="col" style="top:420px"><div class="kick">всего за</div><div class="tg" style="font-size:420px;font-weight:800;letter-spacing:-22px;line-height:1;margin-top:30px">20</div>'
+     '<div class="ttl" style="font-size:130px;margin-top:10px">минут</div></div>'),
+    ("B", "Иконка «Календарь»", "Иконка в духе календаря Apple, на ней перелистываются числа до «20» (приём 21), подпись «минут».",
+     TEAL_BG + f'<div class="col" style="top:480px"><div class="kick">всего за</div><div style="margin-top:60px">{app("cal", 500, day="МИН", num="20")}</div>'
+     '<div class="ttl" style="font-size:120px;margin-top:70px">минут</div></div>'),
+    ("C", "Только субтитры", "Без вставки: спикер, субтитры «всего за / 20 минут».",
+     subs("F01", "всего за", "20 минут")),
+]
+V["F02"] = [
+    ("A", "Только субтитры", "Без вставки: «и заказ / уже ваш».", subs("F02", "и заказ", "уже ваш")),
+    ("B", "Сообщения с бейджем", "Иконка «Сообщения» с красным бейджем «1», рядом «Почта» и «Календарь» — как экран айфона, подпись «новый заказ».",
+     TEAL_BG + f'<div class="col" style="top:620px"><div class="row" style="gap:70px;align-items:flex-start">{app("mail", 220, label="Почта")}'
+     f'{app("msgs", 300, badge="1", label="Сообщения")}{app("cal", 220, label="Календарь", num="9")}</div>'
+     '<div class="ttl" style="font-size:110px;margin-top:110px">новый заказ</div></div>'),
+    ("C", "Облачко «Заказ ваш»", "Бирюзовое облачко с галочкой (приём 09) поверх спикера, на уровне груди.",
+     f'<img class="full" src="{SPK.format("F02")}"><div class="dim"></div><div class="col" style="top:1160px"><div style="position:relative;display:flex;align-items:center;gap:26px;padding:36px 60px;border-radius:56px;'
+     f'background:linear-gradient(120deg,var(--teal),var(--teal-d));color:#fff;box-shadow:0 30px 70px rgba(15,127,147,.35)">{ic("check", 76, "#fff")}'
+     f'<span style="font-size:72px;font-weight:700;letter-spacing:-2px">Заказ ваш</span></div></div>'),
+]
+V["F03"] = [
+    ("A", "Иконки гаснут", "Сетка иконок «сложных приложений» становится серой, поверх — «не нужно».",
+     TEAL_BG + '<div class="col" style="top:480px"><div style="display:grid;grid-template-columns:repeat(3,220px);gap:56px;filter:grayscale(1);opacity:.45">'
+     + "".join(f'<div class="app" style="width:220px;height:220px;background:linear-gradient(160deg,{a},{b})">{ic(g, 128, "#fff")}</div>'
+               for a, b, g in [("#7d7aff", "#5e5ce6", "pencil"), ("#ff6482", "#ff2d55", "camera"), ("#ffb340", "#ff9f0a", "gear"),
+                               ("#40c8e0", "#30b0c7", "globe"), ("#af52de", "#8e3ec0", "bolt"), ("#64d2ff", "#0a84ff", "chart")])
+     + '</div><div class="ttl" style="font-size:130px;margin-top:100px">не нужно</div></div>'),
+    ("B", "«Только для iPhone»", "Карточка-плашка «только для iPhone», перечёркнута тонкой красной линией.",
+     TEAL_BG + f'<div class="col" style="top:620px">{app("ai", 260)}<div class="card4" style="margin-top:80px;padding:40px 60px;font-size:66px;font-weight:600;letter-spacing:-1.5px">'
+     '<span class="strike2">только для iPhone</span></div><div class="kick" style="margin-top:50px">не обязательно</div></div>'),
+    ("C", "Только субтитры", "Без вставки: «сложные приложения / не нужны».", subs("F03", "сложные приложения", "не нужны")),
+]
+V["F04"] = [
+    ("A", "Только субтитры", "Без вставки: спикер крупнее (наезд), «хочу поделиться / инструментом».", subs("F04", "хочу поделиться", "инструментом", zoom=1.2)),
+    ("B", "Иконка инструмента", "Своя иконка «нейросеть» бирюза+золото выпрыгивает с пружинкой, подпись «мой инструмент».",
+     TEAL_BG + f'<div class="col" style="top:560px">{app("ai", 420)}<div class="ttl" style="font-size:110px;margin-top:100px">мой</div>'
+     '<div class="ttl" style="font-size:110px">инструмент</div></div>'),
+    ("C", "Иконка рядом со спикером", "Спикер в кадре, иконка «нейросеть» появляется у плеча (не на лице), субтитры как обычно.",
+     subs("F04", "хочу поделиться", "инструментом") + f'<div class="abs" style="left:740px;top:820px;transform:rotate(8deg)">{app("ai", 200)}</div>'),
+]
+V["F05"] = [
+    ("A", "Переписка", "Чат как в iMessage: сверху иконка «Сообщения» и «Клиент», сообщение печатается (приём 04).", chat()),
+    ("B", "Баннер-уведомление", "Сверху выезжает баннер: иконка «Сообщения», «Клиент: Хочу вау-картину!» (приём 25).",
+     TEAL_BG + f'<div class="abs" style="left:50px;right:50px;top:700px"><div class="ban">{app("msgs", 124)}<div><b>Клиент</b><span>Хочу вау-картину! 🙏</span></div><em>сейчас</em></div></div>'),
+    ("C", "Иконка с бейджем", "Крупная иконка «Сообщения», на ней загорается бейдж «1», подпись «клиент пишет».",
+     TEAL_BG + f'<div class="col" style="top:560px">{app("msgs", 440, badge="1")}<div class="ttl" style="font-size:120px;margin-top:110px">клиент пишет</div></div>'),
+]
+V["F06"] = [
+    ("A", "Фото в переписке", "Продолжение чата: клиент присылает фото гостиной.", chat(photo=True, top=330)),
+    ("B", "Фото в рамке", "Фото клиента в белой рамке, сверху плашка с иконкой «Фото» — «фото интерьера».",
+     TEAL_BG + f'<div class="col" style="top:330px">{pill("фото интерьера", app("photos", 64))}<div style="margin-top:70px">{frame(A + "before.jpg", 640, 1000, "50% 45%", -2)}</div></div>'),
+    ("C", "Папка → фото", "Жёлтая папка «Интерьер» открывается, из неё выезжает фото (приём 16).",
+     TEAL_BG + '<div class="col" style="top:420px"><div style="position:relative;width:560px;height:420px;margin-top:300px">'
+     f'<div style="position:absolute;left:0;top:0;width:46%;height:70px;border-radius:30px 30px 0 0;background:#f7b733"></div>'
+     f'<div style="position:absolute;left:0;top:40px;right:0;bottom:0;border-radius:0 30px 30px 30px;background:#f7b733"></div>'
+     f'<img src="{A}before.jpg" style="position:absolute;left:90px;top:-360px;width:380px;height:560px;object-fit:cover;border-radius:22px;box-shadow:0 20px 40px rgba(0,0,0,.2);transform:rotate(-4deg)">'
+     f'<div style="position:absolute;left:0;right:0;top:110px;bottom:0;border-radius:30px;background:linear-gradient(180deg,#ffd35c,#fbc23c);box-shadow:0 30px 60px rgba(160,110,0,.25)"></div></div>'
+     '<div class="kick" style="margin-top:60px;color:var(--ink-2)">Интерьер</div></div>'),
+]
+V["F07"] = [
+    ("A", "Две картины + плашка", "Две картины-эскиза в рамках под наклоном, плашка с иконкой «эскиз · 2 минуты» (как на доске стилей).",
+     TEAL_BG + f'<div class="col" style="top:340px">{pill("эскиз · 2 минуты", app("ai", 64))}<div style="position:relative;width:900px;height:900px;margin-top:70px">'
+     f'<div style="position:absolute;left:0;top:60px">{frame(A + "sketch.jpg", 420, 440, "1% 50%", -5)}</div>'
+     f'<div style="position:absolute;right:0;top:220px">{frame(A + "sketch.jpg", 420, 440, "99% 50%", 4)}</div></div></div>'),
+    ("B", "Окно генерации", "Белое окно: запрос печатается, бирюзовая кнопка «Создать», появляются две картины (приёмы 10 и 17).",
+     TEAL_BG + f'<div class="abs card4" style="left:60px;right:60px;top:330px;padding:40px 44px 50px">'
+     f'<div style="display:flex;align-items:center;gap:20px;font-size:38px;font-weight:700">{app("ai", 76)}Нейросеть<span style="margin-left:auto;color:var(--ink-3);font-weight:500">2:00</span></div>'
+     f'<div class="inp" style="margin-top:34px">бирюзовый лотос, золото<div class="go" style="background:linear-gradient(120deg,var(--teal),var(--teal-d))">{ic("sparkle", 34, "#fff")}Создать</div></div>'
+     f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:36px"><img src="{A}sketch.jpg" style="width:100%;height:520px;object-fit:cover;object-position:1% 50%;border-radius:28px">'
+     f'<img src="{A}sketch.jpg" style="width:100%;height:520px;object-fit:cover;object-position:99% 50%;border-radius:28px"></div></div>'),
+    ("C", "«2 минуты» + эскиз", "Иконка-часы и крупное «2 минуты» с градиентом, под ним одна картина в рамке.",
+     TEAL_BG + f'<div class="col" style="top:330px"><div class="row" style="gap:30px">{app("clock", 130)}<span class="tg" style="font-size:150px;font-weight:800;letter-spacing:-6px">2 минуты</span></div>'
+     f'<div style="margin-top:70px">{frame(A + "sketch.jpg", 600, 640, "22% 50%", -2)}</div></div>'),
+]
+V["F08"] = [
+    ("A", "Интерьер в рамке", "Гостиная с картинами в большой белой рамке, плашка «1 минута» с иконкой-часами.",
+     TEAL_BG + f'<div class="col" style="top:330px">{pill("1 минута", app("clock", 64))}<div style="margin-top:60px">{frame(A + "after.jpg", 820, 1000, "50% 30%", 0)}</div></div>'),
+    ("B", "Было / стало", "Две рамки одна под другой: фото клиента «было» и та же комната с картинами «стало».",
+     TEAL_BG + f'<div class="col" style="top:300px"><div style="position:relative">{frame(A + "before.jpg", 760, 520, "50% 52%", -2)}'
+     f'<div class="pill" style="position:absolute;left:30px;top:30px;background:#fff;height:76px;font-size:34px">было</div></div>'
+     f'<div style="position:relative;margin-top:40px">{frame(A + "after.jpg", 760, 520, "50% 30%", 2)}'
+     f'<div class="pill" style="position:absolute;left:30px;top:30px;height:76px;font-size:34px;color:#fff;background:linear-gradient(120deg,var(--teal),var(--teal-d))">стало</div></div></div>'),
+    ("C", "На весь экран", "Комната с картинами на весь экран, мягкая виньетка, плашка «за 1 минуту».",
+     f'<img class="full" src="{A}after.jpg" style="object-position:50% 40%"><div style="position:absolute;inset:0;box-shadow:inset 0 0 200px 40px rgba(0,0,0,.35)"></div>'
+     f'<div class="col" style="top:860px">{pill("за 1 минуту", app("clock", 64))}</div>'),
+]
+V["F09"] = [
+    ("A", "Видео в рамке", "Оживлённое видео играет в белой рамке-картине, в начале — кнопка Play (приём 32).",
+     TEAL_BG + f'<div class="col" style="top:420px">{frame(A + "live_5.5.jpg", 800, 800, "50% 50%", 0)}'
+     f'<div class="ttl" style="font-size:120px;margin-top:80px">оживляю</div></div>'
+     f'<div class="abs" style="left:440px;top:720px;width:200px;height:200px;border-radius:50%;background:rgba(255,255,255,.85);backdrop-filter:blur(20px);display:grid;place-items:center;box-shadow:0 20px 50px rgba(0,0,0,.2)">{ic("play", 100, "var(--teal-d)")}</div>'),
+    ("B", "Видео на весь экран", "Видео во весь экран (квадрат на размытой копии себя), как B-roll.", video_full()),
+    ("C", "Видео в айфоне", "Видео играет на экране айфона на светлом фоне.",
+     TEAL_BG + f'<div class="phone" style="top:250px"><div class="scr" style="background:#000"><div class="di"></div>'
+     f'<img src="{A}live_5.5.jpg" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:42% 50%"></div></div>'),
+]
+V["F10"] = [
+    ("A", "Облачко «Аванс»", "Бирюзовое облачко «Аванс получен» над видео в рамке (как на доске стилей).",
+     TEAL_BG + f'<div class="col" style="top:420px"><div style="position:relative;display:flex;align-items:center;gap:30px;padding:46px 70px;border-radius:60px;'
+     f'background:linear-gradient(120deg,var(--teal),var(--teal-d));color:#fff;box-shadow:0 30px 70px rgba(15,127,147,.35)">{ic("check", 90, "#fff")}'
+     f'<div style="text-align:left"><div style="font-size:84px;font-weight:700;letter-spacing:-2px">Аванс</div><div style="font-size:44px;opacity:.9">получен</div></div>'
+     f'<i style="position:absolute;left:50%;bottom:-22px;width:48px;height:48px;margin-left:-24px;background:var(--teal-d);border-radius:8px;transform:rotate(45deg)"></i></div>'
+     f'<div style="margin-top:110px">{frame(A + "live_5.5.jpg", 560, 560, "50% 50%", -2)}</div></div>'),
+    ("B", "Отправлено → баннер", "Видео уходит в чат («Доставлено»), сверху выезжает баннер с иконкой кошелька «Аванс получен».",
+     TEAL_BG + f'<div class="abs" style="right:60px;top:640px;display:flex;flex-direction:column;align-items:flex-end;gap:12px">'
+     f'<div class="msg out" style="padding:10px;background:linear-gradient(120deg,var(--teal),var(--teal-d))"><img class="ph-photo" src="{A}live_5.5.jpg" style="width:520px;height:520px;border-radius:38px"></div>'
+     f'<div style="font-size:30px;color:var(--ink-3);margin-right:16px">Доставлено</div></div>'
+     f'<div class="abs" style="left:50px;right:50px;top:330px"><div class="ban">{app("wallet", 124)}<div><b>Аванс получен</b><span>Оплата за картину</span></div><em>сейчас</em></div></div>'),
+    ("C", "Лента операций", "Белая карточка-лента (приём 27): «Аванс за картину +50%» появляется первой строкой.",
+     TEAL_BG + f'<div class="abs card4" style="left:70px;right:70px;top:560px;overflow:hidden">'
+     f'<div class="row4">{app("wallet", 110)}<div style="flex:1"><div style="font-size:44px;font-weight:600">Аванс за картину</div><div style="font-size:32px;color:var(--ink-3)">только что</div></div>'
+     f'<div style="font-size:52px;font-weight:700;color:#1a9e3f">+50%</div></div>'
+     f'<div class="row4" style="opacity:.45">{app("msgs", 110)}<div style="flex:1"><div style="font-size:44px;font-weight:600">Видео отправлено</div><div style="font-size:32px;color:var(--ink-3)">1 мин назад</div></div></div>'
+     f'<div class="row4" style="opacity:.3">{app("ai", 110)}<div style="flex:1"><div style="font-size:44px;font-weight:600">Эскиз готов</div><div style="font-size:32px;color:var(--ink-3)">3 мин назад</div></div></div></div>'),
+]
+V["F11"] = [
+    ("A", "Только субтитры", "Без вставки: спикер чуть крупнее, «заказ / мой».", subs("F11", "заказ", "мой", zoom=1.15)),
+    ("B", "Кнопка «Готово»", "Бирюзовая кнопка нажимается и превращается в «Заказ мой ✓» (приём 22), на груди спикера.",
+     f'<img class="full" src="{SPK.format("F11")}"><div class="dim"></div><div class="col" style="top:1180px"><div class="btn4">{ic("check", 70, "#fff")}Заказ мой</div></div>'),
+    ("C", "Большая галочка", "Светлый экран: большая галочка в бирюзовом круге и «заказ мой».",
+     TEAL_BG + f'<div class="col" style="top:560px"><div style="width:420px;height:420px;border-radius:50%;background:linear-gradient(140deg,var(--teal),var(--teal-d));display:grid;place-items:center;box-shadow:0 30px 80px rgba(15,127,147,.35)">{ic("check", 260, "#fff")}</div>'
+     '<div class="ttl" style="font-size:140px;margin-top:100px">заказ мой</div></div>'),
+]
+V["F12"] = [
+    ("A", "Строки из-под маски", "Светлый экран: «как сделать такое» мелко, «в описании» крупно, бирюзовый круг со стрелкой вниз (приём 12).",
+     TEAL_BG + '<div class="col" style="top:420px"><div class="kick">как сделать такое</div><div class="ttl" style="font-size:140px;margin-top:30px">в описании</div>'
+     f'<div style="margin-top:110px;width:300px;height:300px;border-radius:50%;background:linear-gradient(160deg,var(--teal),var(--teal-d));display:grid;place-items:center;box-shadow:0 30px 70px rgba(15,127,147,.35)">'
+     f'<svg viewBox="0 0 24 24" style="width:150px;height:150px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round"><path d="M12 4v15M5.5 12.5L12 19l6.5-6.5"/></svg></div></div>'),
+    ("B", "Кнопка «Подписаться»", "Спикер, субтитры «всё в описании», под ними бирюзовая кнопка «Подписаться» с курсором (приём 08).",
+     subs("F12", "всё в описании") + f'<div class="col" style="top:1260px"><div class="btn4" style="height:130px;font-size:52px">Подписаться</div></div>'
+     f'<div class="abs" style="left:640px;top:1340px">{ic("cursor", 100, "#fff", "filter:drop-shadow(0 4px 8px rgba(0,0,0,.4))")}</div>'),
+    ("C", "Плашка на спикере", "Спикер, на груди белая плашка «подробно в описании ↓».",
+     f'<img class="full" src="{SPK.format("F12")}"><div class="dim"></div><div class="col" style="top:1180px">'
+     f'{pill("подробно в описании ↓", "", "height:120px;font-size:50px;padding:0 56px")}</div>'),
+]
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+
+def main():
+    old = {f["id"]: f for f in json.load(open(ROOT / "variants_pixel.json"))}
+    (ROOT / "frames4").mkdir(exist_ok=True)
+    only = set(sys.argv[1:])
+    out = []
+    for fid, vs in V.items():
+        item = {k: old[fid][k] for k in ("id", "t0", "t1", "text")}
+        item["variants"] = []
+        for code, title, note, html in vs:
+            name = f"{fid}_{code}"
+            item["variants"].append({"code": code, "title": title, "note": note, "img": f"frames4/{name}.jpg"})
+            if only and fid not in only and name not in only:
+                continue
+            p = ROOT / "frames4" / f"{name}.html"
+            p.write_text(f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body><div id="root">{html}</div></body></html>')
+            png = ROOT / "out" / f"s4_{name}.png"
+            subprocess.run([CHROME, "--headless=new", "--hide-scrollbars", "--force-device-scale-factor=1", "--window-size=1080,1920",
+                            "--virtual-time-budget=3000", "--allow-file-access-from-files", f"--screenshot={png}", p.as_uri()], check=True, capture_output=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(png), "-vf", "scale=540:960", "-q:v", "3", str(ROOT / "frames4" / f"{name}.jpg")], check=True)
+            print("ok", name, flush=True)
+        out.append(item)
+    (ROOT / "variants.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
+
+
+if __name__ == "__main__":
+    main()

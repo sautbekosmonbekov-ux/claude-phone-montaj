@@ -1,0 +1,24 @@
+// Маска человека (macOS Vision, accurate) для каждого PNG из папки in/ → out/ (серый PNG 1080×1920).
+import Foundation
+import Vision
+import CoreImage
+import AppKit
+
+let args = CommandLine.arguments
+let inDir = URL(fileURLWithPath: args[1]), outDir = URL(fileURLWithPath: args[2])
+let files = try FileManager.default.contentsOfDirectory(atPath: inDir.path).filter { $0.hasSuffix(".png") }.sorted()
+let ctx = CIContext()
+for f in files {
+    guard let img = CIImage(contentsOf: inDir.appendingPathComponent(f)) else { continue }
+    let req = VNGeneratePersonSegmentationRequest()
+    req.qualityLevel = .accurate
+    req.outputPixelFormat = kCVPixelFormatType_OneComponent8
+    try VNImageRequestHandler(ciImage: img).perform([req])
+    guard let pb = req.results?.first?.pixelBuffer else { continue }
+    var m = CIImage(cvPixelBuffer: pb)
+    m = m.transformed(by: CGAffineTransform(scaleX: img.extent.width / m.extent.width, y: img.extent.height / m.extent.height))
+    let cg = ctx.createCGImage(m, from: img.extent, format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())!
+    let rep = NSBitmapImageRep(cgImage: cg)
+    try rep.representation(using: .png, properties: [:])!.write(to: outDir.appendingPathComponent(f))
+}
+print("масок:", files.count)

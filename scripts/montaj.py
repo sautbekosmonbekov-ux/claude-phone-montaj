@@ -254,6 +254,38 @@ def motion(a):
     print(f"\nOK: {out.relative_to(ROOT)}  {tl['duration']:.1f}s  {out.stat().st_size / 1e6:.1f} MB")
 
 
+LIB = ROOT / "library"
+
+
+def scene(a):
+    """Library animation -> motion/public/scenes/<NN>.mp4 for a {"type":"scene","src":"NN"} event.
+    Step 1 (no --render): copy the scene to work/scenes/<id> so its texts/colours can be edited.
+    Step 2 (--render): render the (edited) copy frame by frame."""
+    import shutil
+    if a.list:
+        for s in json.loads((LIB / "catalog.json").read_text(encoding="utf-8")):
+            print(f"{s['id']:28} {s['dur']:>4}s  {s['title']}")
+        return
+    nn = a.id.zfill(2)[:2]
+    src = next((d for d in sorted(LIB.iterdir()) if d.is_dir() and d.name.startswith(nn + "-")), None)
+    if not src:
+        sys.exit(f"сцена {a.id} табылган жок (01…32): python scripts/montaj.py scene --list")
+    dst = WORK / "scenes" / src.name
+    if not dst.exists():
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("preview.mp4"))
+        shared = WORK / "scenes" / "shared"
+        if not shared.exists():
+            shutil.copytree(LIB / "shared", shared)
+        print(f"copied -> {dst.relative_to(ROOT)}  (edit index.html texts here, then add --render)")
+        if not a.render:
+            return
+    if not (MOTION / "node_modules").exists():
+        subprocess.run(["npm.cmd" if os.name == "nt" else "npm", "install", "--no-audit", "--no-fund"], check=True, cwd=MOTION)
+    out = MOTION / "public" / "scenes" / f"{nn}.mp4"
+    subprocess.run(["node", str(LIB / "render.mjs"), str(dst), str(out), "30"], check=True, cwd=MOTION)  # Chrome shared with Remotion in motion/node_modules/.remotion
+    print(f'\nOK: {out.relative_to(ROOT)}  -> timeline event: {{"type":"scene","src":"{nn}","t":…,"d":…,"mode":"full|split|pip"}}')
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -271,7 +303,13 @@ if __name__ == "__main__":
     pm = sub.add_parser("motion")
     pm.add_argument("--name", default="")
     pm.add_argument("--concurrency", default="4")
+    ps = sub.add_parser("scene")
+    ps.add_argument("--id", default="", help="01…32")
+    ps.add_argument("--render", action="store_true", help="render work/scenes/<id> to motion/public/scenes/<NN>.mp4")
+    ps.add_argument("--list", action="store_true")
     a = p.parse_args()
     if a.cmd == "prepare" and not (a.url or a.file):
         sys.exit("--url же --file керек")
-    {"prepare": prepare, "render": render, "cut": cut, "motion": motion}[a.cmd](a)
+    if a.cmd == "scene" and not (a.id or a.list):
+        sys.exit("--id 01…32 же --list керек")
+    {"prepare": prepare, "render": render, "cut": cut, "motion": motion, "scene": scene}[a.cmd](a)

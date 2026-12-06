@@ -1,0 +1,85 @@
+"""Нарезка: убираем паузы (silencedetect −40 дБ, ≥0.25 с; шум записи около −45 дБ, тихая речь около −38 дБ), оставляем естественные хвосты.
+→ work/hf/assets/base.mp4 (1080×1920, 30 к/с, звук голоса как есть), work/cut.json (куски и слова во времени ролика).
+Запуск: python3 work/cut.py"""
+import json, pathlib, re, subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+W = ROOT / "work"
+SRC = ROOT / "Исходники" / "IMG_9596 (1).MOV"
+PRE, POST = 0.08, 0.12          # запас до/после речи
+MINGAP = 0.12                   # куски ближе этого склеиваем
+
+log = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(W / "transcript/voice16k.wav"), "-af", "silencedetect=n=-40dB:d=0.25", "-f", "null", "-"],
+                     capture_output=True, text=True).stderr
+ss = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
+se = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
+DUR = 41.9667
+speech, t = [], 0.0
+for a, b in zip(ss, se + [DUR]):
+    if a - t > 0.08:
+        speech.append([t, a])
+    t = b
+if DUR - t > 0.08:
+    speech.append([t, DUR])
+speech = [s for s in speech if s[1] - s[0] > 0.08]
+keep = []
+for a, b in speech:
+    a, b = max(0, a - PRE), min(DUR, b + POST)
+    if keep and a - keep[-1][1] < MINGAP:
+        keep[-1][1] = b
+    else:
+        keep.append([a, b])
+keep[-1][1] = min(DUR, keep[-1][1] + 0.6)   # хвост под концовку с призывом
+# кадровая сетка 30 к/с
+fr = lambda x: round(x * 30) / 30
+keep = [[fr(a), fr(b)] for a, b in keep]
+
+out_t, segs = 0.0, []
+for a, b in keep:
+    segs.append({"src0": a, "src1": b, "t0": round(out_t, 4), "t1": round(out_t + b - a, 4)})
+    out_t += b - a
+
+
+def remap(x):
+    for s in segs:
+        if s["src0"] - 0.05 <= x <= s["src1"] + 0.05:
+            return round(s["t0"] + min(max(x, s["src0"]), s["src1"]) - s["src0"], 3)
+    nxt = [s for s in segs if s["src0"] > x]
+    return nxt[0]["t0"] if nxt else segs[-1]["t1"]
+
+
+fix = {"Клинт": "Клиент", "-картины.": "картины."}
+words = []
+for s in json.load(open(W / "transcript/voice16k.json"))["segments"]:
+    for w in s["words"]:
+        txt = w["word"].strip()
+        txt = fix.get(txt, txt)
+        if txt == "интерьер.":
+            txt = "интерьере."
+        words.append({"w": txt, "s": remap(w["start"]), "e": remap(w["end"]), "src": w["start"]})
+# «вау -картины» → одно слово
+for i, w in enumerate(words):
+    if w["w"] == "вау" and i + 1 < len(words) and words[i + 1]["w"] == "картины.":
+        w["w"] = "вау-картины."; w["e"] = words[i + 1]["e"]; words[i + 1]["w"] = None
+words = [w for w in words if w["w"]]
+
+json.dump({"segs": segs, "dur": round(out_t, 3), "words": words}, open(W / "cut.json", "w"), ensure_ascii=False, indent=1)
+
+# рендер: каждый кусок с микрофейдом звука 8 мс, потом склейка
+(W / "seg").mkdir(exist_ok=True)
+lst = []
+for i, s in enumerate(segs):
+    d = s["src1"] - s["src0"]
+    p = W / "seg" / f"{i:02d}.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s['src0']:.4f}", "-i", str(SRC), "-t", f"{d:.4f}",
+                    "-vf", "fps=30,scale=1080:1920,format=yuv420p", "-af", f"aresample=48000,afade=t=in:d=0.008,afade=t=out:st={d - 0.008:.4f}:d=0.008",
+                    "-c:v", "libx264", "-crf", "15", "-preset", "medium", "-c:a", "pcm_s16le", str(p).replace(".mp4", ".mov")], check=True)
+    lst.append(f"file '{str(p).replace('.mp4', '.mov')}'")
+(W / "seg/list.txt").write_text("\n".join(lst))
+(W / "hf/assets").mkdir(parents=True, exist_ok=True)
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(W / "seg/list.txt"), "-c:v", "libx264", "-crf", "15",
+                "-preset", "medium", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(W / "hf/assets/base.mp4")], check=True)
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(W / "hf/assets/base.mp4"), "-vn", "-c:a", "pcm_s16le", "-ar", "48000", str(W / "vo_cut.wav")], check=True)
+print(len(segs), "кусков, длина", round(out_t, 2))
+for s in segs:
+    print(s)

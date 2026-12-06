@@ -1,0 +1,136 @@
+"""Дорожка звуковых эффектов из пака по событиям ролика (времена = время ролика, дорожка Reels1).
+Правила: одинаковое событие — одинаковый звук; AppleClick — каждое маленькое слово субтитров (до 5 на фразу), AppleClick5 — большие слова, Pop5 — слова в
+плашке титула и зёрна попкорна, Pop4 — окна, плашки, иконки; тихие глухие свуши на смене вставок; дорожка пиком −20 дБ, связки — на 4 дБ громче.
+На смысловых переходах (2–3 на ролик) — связка: длинный вуш самой громкой частью ровно на стыке + тихий райзер, заканчивается на стыке.
+Запуск: work/.venv/bin/python work/sfx/build_sfx.py → work/sfx/sfx_final.wav, sfx_events.json"""
+import json, os, pathlib, subprocess, wave
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parent
+WORK = ROOT.parent
+PACK = pathlib.Path.home() / "Desktop/Видео🎥/Монтаж пресеты и тд/ПакМонтажера/Звуки/SFX_MiniPack"
+FV = json.load(open(WORK / "film_variants.json"))
+VAR = FV[os.environ.get("FILM_VAR", "A")]
+CUT_T, CUT_D = FV["cut"]
+m = lambda t: t if t <= CUT_T else max(CUT_T, t - CUT_D)   # события считаются по Reels1, на дорожку ложатся после вырезки паузы
+SR, DUR = 44100, m(41.46)
+PEAK_DB = -20
+BUNDLES = (5.95, 24.70, 35.60)   # стыки со связкой «вуш + райзер»
+BUNDLE_DB = 4                    # связки громче остальной дорожки; нормировка ниже считается без этой прибавки, поэтому их пик выше −20 дБ
+# звук: файл, громкость относительно других (дБ), выравнивание, макс. длина (с), срез верхов (Гц) для глухих свушей
+S = {
+    "whoosh": ("Whoosh | Swoosh (Переходы)/Normal5.mp3", -9, "peak", None, 3500),   # смена вставки
+    "word":   ("Click | Bells | Pops (Клики)/Pop5.mp3", -6, "start", None, None),   # слово на вставке, зерно попкорна
+    "accent": ("Click | Bells | Pops (Клики)/AppleClick5.MP3", -3, "start", None, None),   # большие слова субтитров, клик курсора
+    "sub":    ("Click | Bells | Pops (Клики)/AppleClick.MP3", -3, "start", None, None),    # каждое маленькое слово субтитров
+    "long8":  ("Whoosh | Swoosh (Переходы)/Long8.wav", 0, "peak", None, None),       # смысловой переход
+    "long7":  ("Whoosh | Swoosh (Переходы)/Long7.wav", 0, "peak", None, None),       # смысловой переход
+    "riser5": ("Riser (Разгон)/Riser5.mp3", -11, "end", 2.8, None),                  # перед вушем, заканчивается на стыке
+    "riser8": ("Riser (Разгон)/Riser8.mp3", -11, "end", 2.8, None),
+    "pop":    ("Click | Bells | Pops (Клики)/Pop4.mp3", 0, "start", None, None),     # окно, плашка, карточка, иконка
+    "camera": ("Camera (Камера)/Camera4.mp3", -3, "peak", None, None),               # вспышка
+    "ticks":  ("Counter (Счетчик)/Counter1.mp3", -13, "start", 1.9, None),           # таймер на фильме
+}
+VO = [w for s in json.load(open(WORK / "asr/Reels1.json"))["segments"] for w in s["words"]]
+
+
+def t(word, after=0.0):
+    norm = lambda x: x.strip(" ,.?!-").lower().replace("ё", "е")
+    return next(w["start"] for w in VO if w["start"] >= after - .01 and norm(w["word"]).startswith(norm(word)))
+
+
+E = []
+A = 5.95
+# титул: кубики тройки собираются, надписи, клик курсора
+E += [(round(A + .1 + k * .09, 3), "pop", -6) for k in range(8)]
+E += [(A + .3, "word", 0), (A + .45, "word", 0), (A + .6, "word", 0), (A + .8, "accent", 0), (A + 1.1, "accent", 0), (A + 1.15, "accent", -4)]
+# вспышки на стыках
+E += [(x, "camera", 0) for x in (5.95, 10.40, 24.70, 35.60)]
+# таймер на фильме: тиканье на каждом плане, капсула на склейке
+E += [(x, "ticks", 0) for x in (10.40, *VAR["cuts"])]
+E += [(x, "pop", 0) for x in VAR["cuts"]]
+# смены вставок
+E += [(19.51, "whoosh", 0), (22.62, "whoosh", 0), (34.25, "whoosh", 0)]
+# движение зеркала в первую секунду
+E.append((0.42, "whoosh", 0))
+# смысловые переходы: вуш + райзер (хук → титул, рассказ → «тот же принцип», ракурсы → «это реально работает»)
+E += [(5.95, "long8", 0), (5.95, "riser5", 0), (24.70, "long7", 0), (24.70, "riser8", 0), (35.60, "long8", 0), (35.60, "riser5", 0)]
+# просто длинные вуши: титул → фильм, экран пополам → кадры/ракурсы
+E += [(10.40, "long7", -3), (31.75, "long8", -3)]
+# маленькие слова субтитров — AppleClick на каждое слово, не больше пяти на фразу. Фразы берём прямо из графики (build_gfx.CAPS)
+src = (WORK / "build_gfx.py").read_text()
+CAPS = eval(src[src.index("CAPS = [") + 7: src.index("]\n", src.index("CAPS = [")) + 1], {"DUR": DUR})
+MAX_CLICKS = 5
+
+
+def word_times(text, after):
+    out, cur = [], after - .01
+    for w in text.split():
+        cur = t(w, cur) + .01
+        out.append(round(max(cur - .01, after), 3))
+    return out
+
+
+for a, b, rows, acc in CAPS:
+    if rows:
+        E += [(x, "sub", 0) for x in word_times(" ".join(rows), a)[:MAX_CLICKS]]
+# те же маленькие слова на вставках: попкорн и «меняя почаще»
+E += [(x, "sub", 0) for x in word_times("при такой частоте", 19.0) + word_times("не успевает", 21.0) + word_times("меняя почаще", 31.0)]
+# акценты субтитров
+E += [(t("в", 1.7), "accent", 0), (t("одну"), "accent", 0), (t("фишку"), "accent", 0), (t("три"), "accent", 0), (t("в", 23.9), "accent", 0)]
+E += [(t("в", 26.1), "accent", 0), (t("планы"), "accent", 0), (t("работает", 36), "accent", 0), (t("монтаже"), "accent", 0), (t("рилс", 39.6), "accent", 0)]
+# попкорн: пачка, зёрна, слова
+E.append((19.56, "pop", 0))
+E += [(round(19.51 + .4 + d, 3), "word", -5) for d in (.0, .22, .41, .63, .80, 1.02, 1.21, 1.43, 1.62, 1.84, 2.05, 2.24, 2.46, 2.63)]
+E += [(t("зритель"), "accent", 0), (t("заскучать"), "accent", 0)]
+# экран пополам: плеер, слова, акцент, плашка
+E += [(28.12, "pop", 0), (28.87, "accent", -5)]   # плеер появляется после разделения экрана, клик по кнопке
+E += [(28.12, "sub", 0), (28.22, "sub", 0), (max(t("хочешь", 27), 28.32), "sub", 0), (t("чтобы", 27), "sub", 0), (t("твои", 27), "sub", 0), (t("рилсы", 27), "sub", 0)]
+E += [(t("досматривали"), "accent", 0), (t("до", 30), "pop", 0)]
+# кадры / ракурсы
+E += [(t("кадры", 32), "accent", 0), (t("ракурсы"), "accent", 0)]
+E += [(round(t("кадры", 32) + .08 * k, 3), "pop", -3) for k in range(3)]
+
+
+# клик приходит в момент, когда слово уже видно: подъём слова идёт .35 с (power3.out), половину прозрачности проходит за ~.07 с
+SHOW_LAG = .07
+E = [(round(x + SHOW_LAG, 3), n, g) if n == "sub" or (n == "accent" and g == 0) else (x, n, g) for x, n, g in E]
+
+
+def load(rel):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(PACK / rel), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, "<f4").reshape(-1, 2).copy()
+
+
+cache = {}
+buf = np.zeros((int(DUR * SR) + SR * 4, 2), "f4")
+bun = np.zeros_like(buf)
+for x, name, gdb in sorted(E):
+    rel, db, align, maxlen, lowpass = S[name]
+    if name not in cache:
+        y = load(rel)
+        if lowpass:
+            X = np.fft.rfft(y, axis=0); f = np.fft.rfftfreq(len(y), 1 / SR)
+            y = np.fft.irfft(X / (1 + (f / lowpass) ** 4)[:, None], len(y), axis=0).astype("f4")
+        if maxlen and align == "end":                # райзер: берём конец, начало плавно проявляем
+            y = y[-int(maxlen * SR):]
+            n = int(1.2 * SR); y[:n] *= np.linspace(0, 1, n)[:, None]
+        elif maxlen:
+            y = y[: int(maxlen * SR)]
+            n = min(len(y), int(.4 * SR)); y[-n:] *= np.linspace(1, 0, n)[:, None]
+        y /= max(1e-6, np.abs(y).max())
+        env = np.convolve(np.abs(y).mean(1), np.ones(441) / 441, "same")
+        cache[name] = (y * 10 ** (db / 20), int(np.argmax(env)))
+    y, pk = cache[name]
+    i = int(m(x) * SR) - (pk if align == "peak" else len(y) if align == "end" else 0)
+    if i < 0:
+        y, i = y[-i:], 0
+    (bun if x in BUNDLES and name in ("long7", "long8", "riser5", "riser8") else buf)[i:i + len(y)] += y * 10 ** (gdb / 20)
+n = int(DUR * SR)
+k = 10 ** (PEAK_DB / 20) / np.abs(buf[:n] + bun[:n]).max()   # масштаб как у дорожки без прибавки: остальные звуки не тише, чем были
+out = (buf[:n] + bun[:n] * 10 ** (BUNDLE_DB / 20)) * k
+with wave.open(str(ROOT / "sfx_final.wav"), "wb") as w:
+    w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
+    w.writeframes((out * 32767).astype("<i2").tobytes())
+json.dump(sorted(E), open(ROOT / "sfx_events.json", "w"), ensure_ascii=False, indent=0)
+print("событий:", len(E), "| длина:", round(len(out) / SR, 2), "с")

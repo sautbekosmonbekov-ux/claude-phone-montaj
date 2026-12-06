@@ -1,0 +1,103 @@
+"""Пиксельный стиль ролика: иконки-сетки → SVG, «3» из вокселей, пиксельные скругления (clip-path ступеньками)."""
+LIME, DEEP, INK, RED = "#D7FF3A", "#A6D41A", "#0E0F0B", "#FF3B3B"
+
+# ── пиксельные иконки: сетка символов → SVG из квадратов ──
+PAL = {"Z": "#5c5d58", "K": "#15160f", "W": "#ffffff", "Y": "#ffd23f", "y": "#e0a526", "R": "#e8433a", "r": "#b02a24", "O": "#f08a24",
+       "L": LIME, "G": DEEP, "D": "#2b2c28", "g": "#8d8f87", "B": "#5aa9ff", "P": "#ff8fb1", "C": "#fff6dc"}
+ICONS = {
+    "popcorn": ["....YYY..YYY....", "...YCWYYYCWYY...", "..YCWWYCWYWWCY..", ".YYCWYYWWCYCWYY.", ".YCWYCWYYWWYCWY.",
+                "..YYYYYYYYYYYY..", ".KKKKKKKKKKKKKK.", ".KWRRWWRRWWRRWK.", ".KWRRWWRRWWRRWK.", "..KRRWWRRWWRRK..",
+                "..KRRWWRRWWRRK..", "..KRRWWRRWWRRK..", "...KRWWRRWWRK...", "...KRWWRRWWRK...", "...KKKKKKKKKK..."],
+    "yawn": [".....KKKKKK.....", "...KKYYYYYYKK...", "..KYYYYYYYYYYK..", ".KYYYYYYYYYYYYK.", ".KYKKKYYYYKKKYK.",
+             "KYYYYYYYYYYYYYYK", "KYYYYYYYYYYYYYYK", "KYYYYYKKKKYYYYYK", "KYYYYKrrrrKYYYYK", "KYYYYKrrrrKYYYYK",
+             ".KYYYKrrrrKYYYK.", ".KYYYYKKKKYYYYK.", "..KYYYYYYYYYYK..", "...KKYYYYYYKK...", ".....KKKKKK....."],
+    "stars": [".....KKKKKK.....", "...KKYYYYYYKK...", "..KYYYYYYYYYYK..", ".KYYRYYYYYYRYYK.", ".KYRRRYYYYRRRYK.",
+              "KYYYRYYYYYYRYYYK", "KYYRYRYYYYRYRYYK", "KYYYYYYYYYYYYYYK", "KYYKKKKKKKKKKYYK", "KYYKWWWWWWWWKYYK",
+              ".KYYKWWWWWWKYYK.", ".KYYYKKKKKKYYYK.", "..KYYYYYYYYYYK..", "...KKYYYYYYKK...", ".....KKKKKK....."],
+    "clap": ["KKKKKKKKKKKKKKKK", "KWWKKWWKKWWKKWWK", "KWWKKWWKKWWKKWWK", "KKKKKKKKKKKKKKKK", "KDDDDDDDDDDDDDDK",
+             "KDggggggggggggDK", "KDDDDDDDDDDDDDDK", "KDggggggDDDDDDDK", "KDDDDDDDDDDDDDDK", "KDggggggggggDDDK",
+             "KDDDDDDDDDDDDDDK", "KKKKKKKKKKKKKKKK"],
+    "watch": ["......KKKK......", ".......KK.......", "....KKKKKKKK....", "...KWWWWWWWWK...", "..KWWWWKWWWWWK..",
+              ".KWWWWWKWWWWWWK.", ".KWWWWWKWWWWWWK.", ".KWWWWWKKKKWWWK.", ".KWWWWWWWWWWWWK.", ".KWWWWWWWWWWWWK.",
+              "..KWWWWWWWWWWK..", "...KWWWWWWWWK...", "....KKKKKKKK...."],
+    "watchL": ["......KKKK......", ".......KK.......", "....KKKKKKKK....", "...KLLLLLLLLK...", "..KLLLLKLLLLLK..",
+               ".KLLLLLKLLLLLLK.", ".KLLLLLKLLLLLLK.", ".KLLLLLKKKKLLLK.", ".KLLLLLLLLLLLLK.", ".KLLLLLLLLLLLLK.",
+               "..KLLLLLLLLLLK..", "...KLLLLLLLLK...", "....KKKKKKKK...."],
+    "spark": ["...L...", "...L...", "..LLL..", "LLLLLLL", "..LLL..", "...L...", "...L..."],
+    "sparkB": ["...B...", "...B...", "..BBB..", "BBBBBBB", "..BBB..", "...B...", "...B..."],
+    "mag": [".KKKK...", "KWWWWK..", "KWWWWK..", "KWWWWK..", ".KKKKK..", "....KKK.", ".....KKK", "......KK"],
+    "cursor": ["K.......", "KK......", "KWK.....", "KWWK....", "KWWWK...", "KWWWWK..", "KWWKKK..", "KK.KWK..", "K...KWK.", "....KK.."],
+    "play": ["KK......", "KWKK....", "KWWWKK..", "KWWWWWKK", "KWWWWWKK", "KWWWKK..", "KWKK....", "KK......"],
+    "yawn0": [".....KKKKKK.....", "...KKYYYYYYKK...", "..KYYYYYYYYYYK..", ".KYYYYYYYYYYYYK.", ".KYKKKYYYYKKKYK.",
+              "KYYYYYYYYYYYYYYK", "KYYYYYYYYYYYYYYK", "KYYYYYYYYYYYYYYK", "KYYYYYKKKKYYYYYK", "KYYYYYYYYYYYYYYK",
+              ".KYYYYYYYYYYYYK.", ".KYYYYYYYYYYYYK.", "..KYYYYYYYYYYK..", "...KKYYYYYYKK...", ".....KKKKKK....."],
+    "dino0": ["...........DDDDDDDD.", "..........DDWDDDDDDD", "..........DDDDDDDDDD", "..........DDDDDDDDDD", "..........DDDDD.....",
+              "..........DDDDDDDD..", "D........DDDDD......", "D.......DDDDDD......", "DD.....DDDDDDDDD....", "DDD...DDDDDDDD.D....",
+              "DDDDDDDDDDDDDD......", ".DDDDDDDDDDDDD......", "..DDDDDDDDDDDD......", "...DDDDDDDDDD.......", "....DDDDDDDD........",
+              ".....DDD..DD........", ".....DD....D........", ".....D.....DD.......", ".....DD............."],
+    "dino1": ["...........DDDDDDDD.", "..........DDWDDDDDDD", "..........DDDDDDDDDD", "..........DDDDDDDDDD", "..........DDDDD.....",
+              "..........DDDDDDDD..", "D........DDDDD......", "D.......DDDDDD......", "DD.....DDDDDDDDD....", "DDD...DDDDDDDD.D....",
+              "DDDDDDDDDDDDDD......", ".DDDDDDDDDDDDD......", "..DDDDDDDDDDDD......", "...DDDDDDDDDD.......", "....DDDDDDDD........",
+              ".....DD...DDD.......", ".....D.....DD.......", ".....DD....D........", "...........DD......."],
+    "kernel": [".CWC.", "CWWWC", "WWYWW", "CWWWC", ".CYC."],
+    "tv": ["...K......K.....", "....K....K......", ".....K..K.......", "KKKKKKKKKKKKKKKK", "KDDDDDDDDDDDDDgK",
+           "KDBBBBBBBBBBBDgK", "KDBBBBBBBBBBBDDK", "KDBBBBBBBBBBBDgK", "KDBBBBBBBBBBBDDK", "KDBBBBBBBBBBBDgK",
+           "KDDDDDDDDDDDDDDK", "KKKKKKKKKKKKKKKK", "..KK........KK.."],
+}
+
+
+def icon(name, cell, cls="pxi", style="", pal=None):
+    g = ICONS[name]
+    P = {**PAL, **(pal or {})}
+    rects = "".join(f'<rect x="{x}" y="{y}" width="1.02" height="1.02" fill="{P[c]}"/>'
+                    for y, row in enumerate(g) for x, c in enumerate(row) if c != ".")
+    return (f'<svg class="{cls}" style="width:{len(g[0]) * cell}px;height:{len(g) * cell}px;{style}" viewBox="0 0 {len(g[0])} {len(g)}" '
+            f'shape-rendering="crispEdges">{rects}</svg>')
+
+
+def digit3(cell):
+    """Большая «3» из объёмных кубиков (воксели)."""
+    g = ["XXXX.", "....X", "....X", ".XXX.", "....X", "....X", "XXXX."]
+    return ('<div class="vox" style="width:{w}px;height:{h}px">'.format(w=5 * cell, h=7 * cell)
+            + "".join(f'<i style="left:{x * cell}px;top:{y * cell}px;width:{cell}px;height:{cell}px"></i>'
+                      for y, row in enumerate(g) for x, c in enumerate(row) if c == "X") + "</div>")
+
+
+def pxclip(s, n=2):
+    """clip-path «пиксельного» скругления: n ступенек по s px в каждом углу."""
+    pts = []
+    for i in range(n + 1):                              # верхний левый: снизу вверх
+        pts += [f"{i * s}px {(n - i) * s}px"] + ([f"{(i + 1) * s}px {(n - i) * s}px"] if i < n else [])
+    for i in range(n + 1):                              # верхний правый
+        pts += [f"calc(100% - {(n - i) * s}px) {i * s}px"] + ([f"calc(100% - {(n - i) * s}px) {(i + 1) * s}px"] if i < n else [])
+    for i in range(n + 1):                              # нижний правый
+        pts += [f"calc(100% - {i * s}px) calc(100% - {(n - i) * s}px)"] + ([f"calc(100% - {(i + 1) * s}px) calc(100% - {(n - i) * s}px)"] if i < n else [])
+    for i in range(n + 1):                              # нижний левый
+        pts += [f"{(n - i) * s}px calc(100% - {i * s}px)"] + ([f"{(n - i) * s}px calc(100% - {(i + 1) * s}px)"] if i < n else [])
+    return f"polygon({', '.join(pts)})"
+
+
+PX6, PX8, PX10 = pxclip(6, 2), pxclip(8, 3), pxclip(10, 3)
+
+
+
+# Кубики-тетрамино (сцена «погружённым», вариант M3)
+BLK = {"L": (LIME, DEEP), "G": (DEEP, "#86ad12"), "D": ("#3a3b35", "#22231f"), "S": ("#c9cbc2", "#a8aaa1")}
+
+
+def blocks(cells, c=60):
+    """Кубики как у «3» на титуле: верхняя грань + тень снизу и справа."""
+    return "".join(f'<i class="blk2" style="left:{x * c}px;top:{y * c}px;width:{c}px;height:{c}px;background:{BLK[k][0]};'
+                   f'box-shadow:inset 0 -10px 0 {BLK[k][1]}, inset -10px 0 0 {BLK[k][1]}, inset 0 0 0 3px rgba(14,15,11,.3)"></i>'
+                   for x, y, k in cells)
+
+
+TET = {"I": [(0, 0), (1, 0), (2, 0), (3, 0)], "O": [(0, 0), (1, 0), (0, 1), (1, 1)], "T": [(0, 0), (1, 0), (2, 0), (1, 1)],
+       "L": [(0, 0), (0, 1), (0, 2), (1, 2)], "J": [(1, 0), (1, 1), (1, 2), (0, 2)], "S": [(1, 0), (2, 0), (0, 1), (1, 1)],
+       "Z": [(0, 0), (1, 0), (1, 1), (2, 1)], "Iv": [(0, 0), (0, 1), (0, 2), (0, 3)]}
+
+
+def piece(name, x, y, k):
+    return [(x + dx, y + dy, k) for dx, dy in TET[name]]
+
+

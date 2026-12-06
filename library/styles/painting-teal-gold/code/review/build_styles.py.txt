@@ -1,0 +1,222 @@
+"""Доска СТИЛЕЙ вставок (Apple-минимализм по приёмам библиотеки reels-animation-library).
+4 стиля × 5 одинаковых кадров ролика: хук «20 минут», чат с фото, генерация эскиза, «аванс», спикер с субтитрами.
+Субтитры во всех стилях — SF Pro, белые. Запуск: python3 work/review/build_styles.py [S1_a ...] → styles/*.jpg + styles.json"""
+import json, pathlib, re, subprocess, sys
+
+ROOT = pathlib.Path(__file__).resolve().parent
+LIB = ROOT.parent / "library"
+APPLE = (LIB / "shared/apple.css").read_text()
+ICONS = dict(re.findall(r"^\s+(\w+):\s*'(.+?)',?\s*$", (LIB / "shared/icons.js").read_text(), re.M))
+
+
+def ic(name, size, color="currentColor", style=""):
+    return (f'<svg viewBox="0 0 24 24" style="width:{size}px;height:{size}px;display:block;fill:{color};{style}">{ICONS[name]}</svg>')
+
+
+A = "../assets/"
+SPK = "../stills/{}.jpg"
+
+CSS = APPLE + """
+:root { --font: -apple-system, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+        --teal-d:#0f7f93; --gold:#c9a24e; --gold-l:#e9d29a; }
+html, body { width:1080px; height:1920px; overflow:hidden; }
+#root { font-family:var(--font); }
+.full { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.col { position:absolute; left:90px; right:90px; display:flex; flex-direction:column; align-items:center; text-align:center; }
+.dim { position:absolute; left:0; right:0; bottom:0; height:900px; background:linear-gradient(to top, rgba(0,0,0,.6), rgba(0,0,0,.32) 40%, transparent); }
+/* субтитры: SF Pro, белые */
+.sub { font:600 58px/1.15 var(--font); color:#fff; letter-spacing:-.6px; text-shadow:0 2px 14px rgba(0,0,0,.55); }
+.key { font:700 132px/1 var(--font); color:#fff; letter-spacing:-4px; text-shadow:0 4px 24px rgba(0,0,0,.45); margin-top:8px; }
+/* общие куски интерфейса из библиотеки */
+.msg { max-width:720px; font-size:46px; line-height:1.24; letter-spacing:-.3px; padding:24px 36px; border-radius:46px; }
+.msg.in { background:#e9e9eb; color:#000; } .msg.out { background:#0a84ff; color:#fff; }
+.ph-photo { border-radius:40px; overflow:hidden; display:block; object-fit:cover; }
+.ban { display:flex; align-items:center; gap:34px; padding:40px 46px; border-radius:60px; background:rgba(255,255,255,.92);
+       box-shadow:0 2px 8px rgba(0,0,0,.05), 0 30px 80px rgba(0,0,0,.14); text-align:left; position:relative; }
+.ban .ic { width:124px; height:124px; border-radius:30px; flex:none; display:grid; place-items:center; color:#fff; }
+.ban b { display:block; font-size:46px; font-weight:700; letter-spacing:-.6px; }
+.ban span { display:block; font-size:42px; line-height:1.25; color:var(--ink); margin-top:6px; }
+.ban em { position:absolute; right:46px; top:44px; font-style:normal; font-size:34px; color:var(--ink-3); }
+.inp { height:110px; border-radius:55px; background:#fff; box-shadow:0 0 0 2px #e5e5ea; display:flex; align-items:center; justify-content:space-between;
+       padding:0 14px 0 40px; font-size:38px; color:var(--ink-2); letter-spacing:-.3px; }
+.go { height:84px; padding:0 34px; border-radius:42px; background:#1d1d1f; color:#fff; display:flex; align-items:center; gap:12px; font-weight:600; font-size:36px; }
+.kick { font-size:50px; font-weight:600; color:var(--ink-3); letter-spacing:-.4px; }
+.ttl { font-size:150px; font-weight:800; letter-spacing:-5px; line-height:1.02; color:var(--ink); }
+/* иконка-календарь (21-calendar-flip) */
+.cal { width:520px; height:520px; border-radius:118px; background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.06), 0 40px 90px rgba(0,0,0,.16); position:relative; overflow:hidden; }
+.cal .hd { position:absolute; left:0; right:0; top:50px; text-align:center; font-size:60px; font-weight:600; color:var(--red); letter-spacing:2px; }
+.cal .n { position:absolute; left:0; right:0; top:120px; text-align:center; font-size:310px; font-weight:400; letter-spacing:-14px; line-height:360px; color:var(--ink); }
+.cal .seam { position:absolute; left:0; right:0; top:318px; height:2px; background:rgba(0,0,0,.06); }
+/* стекло (S2) */
+.glass { background:linear-gradient(160deg, rgba(255,255,255,.30), rgba(255,255,255,.12)); backdrop-filter:blur(40px) saturate(1.6);
+         -webkit-backdrop-filter:blur(40px) saturate(1.6); box-shadow:inset 0 1.5px 0 rgba(255,255,255,.65), inset 0 0 0 1.5px rgba(255,255,255,.22), 0 30px 80px rgba(0,0,0,.28); color:#fff; }
+/* iPhone (24 / 31) */
+.phone { position:absolute; left:200px; top:250px; width:680px; height:1380px; border-radius:110px; background:#1c1c1e; padding:18px; box-shadow:0 50px 120px rgba(20,40,90,.30); }
+.phone .scr { position:relative; width:100%; height:100%; border-radius:94px; overflow:hidden; background:#fff; }
+.phone .di { position:absolute; left:50%; top:24px; width:190px; height:54px; margin-left:-95px; border-radius:30px; background:#000; z-index:5; }
+.sb { position:absolute; left:64px; right:56px; top:36px; display:flex; justify-content:space-between; font-size:28px; font-weight:600; z-index:4; }
+.nt { display:flex; align-items:center; gap:18px; height:124px; padding:0 22px; border-radius:34px; background:rgba(245,245,247,.86); text-align:left;
+      box-shadow:0 6px 18px rgba(0,0,0,.12); position:relative; backdrop-filter:blur(20px); }
+.nt .av { width:76px; height:76px; border-radius:18px; flex:none; display:grid; place-items:center; color:#fff; }
+.nt b { display:block; font-size:28px; letter-spacing:-.3px; color:#000; } .nt span { font-size:27px; color:#3a3a3c; }
+.nt em { position:absolute; right:24px; top:20px; font-style:normal; font-size:22px; color:#8e8e93; }
+.cap-dark { position:absolute; left:0; right:0; text-align:center; font-size:54px; font-weight:700; letter-spacing:-1.4px; color:var(--ink); }
+/* бирюза + золото (S4) */
+.tg { background:linear-gradient(100deg, var(--teal) 0%, var(--teal-d) 45%, var(--gold) 100%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.frame { background:#fff; padding:22px; border-radius:30px; box-shadow:0 2px 8px rgba(0,0,0,.05), 0 36px 80px rgba(15,90,105,.18); }
+.frame img { display:block; border-radius:12px; object-fit:cover; }
+.pill { display:inline-flex; align-items:center; gap:16px; height:96px; padding:0 44px; border-radius:48px; font-size:42px; font-weight:600; letter-spacing:-.4px; }
+"""
+
+
+def bg_soft(c="#f5f5f7"):
+    return f'<div style="position:absolute;inset:0;background:{c}"></div>'
+
+
+def subs(fid, small, key, extra_key_style="", wrap=None):
+    k = f'<div class="key" style="{extra_key_style}">{key}</div>'
+    if wrap:
+        k = wrap(k)
+    return (f'<img class="full" src="{SPK.format(fid)}"><div class="dim"></div>'
+            f'<div class="col" style="top:1130px"><div class="sub">{small}</div>{k}</div>')
+
+
+def blur_spk(fid, dark=.35):
+    return (f'<img class="full" src="{SPK.format(fid)}" style="filter:blur(34px) saturate(1.2);transform:scale(1.12)">'
+            f'<div style="position:absolute;inset:0;background:rgba(0,0,0,{dark})"></div>')
+
+
+def chat_ios(x=60, top=380, w=None, photo_w=560, photo_h=760, out_style="", in_style=""):
+    return (f'<div class="abs" style="left:{x}px;right:{x}px;top:{top}px;display:flex;flex-direction:column;gap:22px;align-items:flex-start">'
+            f'<div style="align-self:center;font-size:30px;color:var(--ink-3);margin-bottom:10px">Клиент · сегодня 14:02</div>'
+            f'<div class="msg in" style="{in_style}">Хочу вау-картину в гостиную 🙏</div>'
+            f'<div class="msg in" style="padding:10px;{in_style}"><img class="ph-photo" src="{A}before.jpg" style="width:{photo_w}px;height:{photo_h}px;border-radius:38px;object-position:50% 45%"></div>'
+            f'</div>')
+
+
+S = {}  # стиль -> (название, описание, {кадр: html})
+
+# ── S1 «Белый Apple»: белый/#f5f5f7, синие акценты iOS, карточки с мягкой тенью (04, 12, 17, 21, 25)
+S["S1"] = ("Белый Apple", "Чистый белый фон, синий iOS, мягкие тени. Вставки на весь экран, как в сценах 04, 12, 17, 21, 25.", {
+    "a": bg_soft("#fff") + '<div class="col" style="top:520px"><div class="kick">всего за</div><div style="margin-top:60px"><div class="cal"><div class="hd">МИНУТ</div><div class="n">20</div><div class="seam"></div></div></div>'
+         '</div>',
+    "b": bg_soft("#fff") + chat_ios(),
+    "c": f'<div style="position:absolute;inset:0;background:radial-gradient(80% 50% at 50% 50%, #e8f4ff 0%, #f5f5f7 70%)"></div>'
+         f'<div class="abs" style="left:60px;right:60px;top:330px;height:1180px;border-radius:56px;background:rgba(255,255,255,.85);box-shadow:0 0 0 1px rgba(0,0,0,.05),0 40px 100px rgba(0,60,140,.14);overflow:hidden">'
+         f'<div style="display:flex;justify-content:space-between;padding:36px 44px;font-size:34px;font-weight:700">Нейросеть<span style="color:var(--ink-3);font-weight:500">2:00</span></div>'
+         f'<div style="padding:0 44px"><div class="inp">Картина: бирюзовый лотос, золото<div class="go">{ic("sparkle", 34, "#fff")}Создать</div></div>'
+         f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:40px"><img src="{A}sketch.jpg" style="width:100%;height:520px;object-fit:cover;object-position:1% 50%;border-radius:28px">'
+         f'<img src="{A}sketch.jpg" style="width:100%;height:520px;object-fit:cover;object-position:99% 50%;border-radius:28px"></div>'
+         f'<div style="text-align:center;margin-top:44px;font-size:62px;font-weight:800;letter-spacing:-2px">Эскиз за 2 минуты</div></div></div>',
+    "d": bg_soft() + f'<div class="abs" style="right:60px;top:560px;display:flex;flex-direction:column;align-items:flex-end;gap:12px">'
+         f'<div class="msg out" style="padding:10px"><img class="ph-photo" src="{A}live_5.5.jpg" style="width:520px;height:520px;border-radius:38px"></div>'
+         f'<div style="font-size:30px;color:var(--ink-3);margin-right:16px">Доставлено</div></div>'
+         f'<div class="abs" style="left:50px;right:50px;top:300px"><div class="ban"><div class="ic" style="background:linear-gradient(180deg,#5bf675,#0cbd2a)">{ic("check", 76, "#fff")}</div>'
+         f'<div><b>Аванс получен</b><span>Клиент оплатил картину</span></div><em>сейчас</em></div></div>',
+    "e": subs("F11", "заказ", "мой"),
+})
+
+# ── S2 «Стекло»: спикер остаётся, но уходит в размытие; поверх — стеклянные панели (visionOS), как 09, 24, 25 на стекле
+S["S2"] = ("Стекло поверх спикера", "Кадр со спикером размывается, поверх появляются стеклянные панели в духе visionOS. Спикер всё время «рядом».", {
+    "a": blur_spk("F01") + f'<div class="col" style="top:420px"><div class="sub" style="font-size:58px">всего за</div>'
+         f'<div class="glass" style="margin-top:50px;border-radius:80px;padding:60px 90px;font-size:250px;font-weight:600;letter-spacing:-10px;line-height:1">20:00</div>'
+         f'<div class="sub" style="margin-top:50px">минут</div></div>',
+    "b": blur_spk("F05", .25) + f'<div class="abs glass" style="left:70px;right:70px;top:330px;border-radius:64px;padding:40px 36px 46px">'
+         f'<div style="display:flex;align-items:center;gap:20px;font-size:40px;font-weight:600;padding:0 10px 26px;border-bottom:1.5px solid rgba(255,255,255,.25)">'
+         f'<div style="width:72px;height:72px;border-radius:50%;background:linear-gradient(150deg,#ffc56b,#ff9f0a);display:grid;place-items:center">{ic("user", 44, "#fff")}</div>Клиент</div>'
+         f'<div style="display:flex;flex-direction:column;gap:20px;align-items:flex-start;margin-top:30px">'
+         f'<div class="msg" style="background:rgba(255,255,255,.22);color:#fff">Хочу вау-картину 🙏</div>'
+         f'<img class="ph-photo" src="{A}before.jpg" style="width:520px;height:700px;object-position:50% 45%"></div></div>',
+    "c": blur_spk("F07", .3) + f'<div class="abs glass" style="left:70px;right:70px;top:330px;border-radius:64px;padding:44px">'
+         f'<div style="display:flex;align-items:center;gap:16px;font-size:40px;font-weight:600">{ic("sparkle", 44, "#fff")}Нейросеть</div>'
+         f'<div style="margin-top:30px;height:100px;border-radius:50px;background:rgba(255,255,255,.18);display:flex;align-items:center;padding:0 36px;font-size:36px">бирюзовый лотос, золото</div>'
+         f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:30px"><img src="{A}sketch.jpg" style="width:100%;height:500px;object-fit:cover;object-position:1% 50%;border-radius:30px">'
+         f'<img src="{A}sketch.jpg" style="width:100%;height:500px;object-fit:cover;object-position:99% 50%;border-radius:30px"></div>'
+         f'<div style="margin-top:34px;text-align:center;font-size:60px;font-weight:700;letter-spacing:-2px">2 минуты</div></div>',
+    "d": blur_spk("F10", .25) + f'<div class="abs glass" style="left:60px;right:60px;top:330px;border-radius:60px;padding:40px 46px;display:flex;align-items:center;gap:34px">'
+         f'<div style="width:124px;height:124px;border-radius:30px;background:linear-gradient(180deg,#5bf675,#0cbd2a);display:grid;place-items:center;flex:none">{ic("check", 76, "#fff")}</div>'
+         f'<div><div style="font-size:46px;font-weight:700">Аванс получен</div><div style="font-size:40px;opacity:.85;margin-top:6px">Клиент оплатил картину</div></div></div>'
+         f'<div class="col" style="top:640px"><div class="glass" style="border-radius:50px;padding:14px;width:600px"><img src="{A}live_5.5.jpg" style="width:100%;height:572px;object-fit:cover;border-radius:38px;display:block">'
+         f'<div style="font-size:32px;padding:16px 0 4px;opacity:.9">Доставлено ✓</div></div></div>',
+    "e": subs("F11", "заказ", "мой", "padding:22px 60px 30px;border-radius:70px;text-shadow:none",
+              wrap=lambda k: k.replace('class="key"', 'class="key glass"')),
+})
+
+# ── S3 «Всё в iPhone»: каждая вставка — экран телефона на мягком градиенте (24, 31, 14)
+LOCK = (f'<img class="full" src="{A}sketch.jpg" style="object-position:22% 50%">'
+        f'<div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.15),rgba(0,0,0,0) 40%,rgba(0,0,0,.25))"></div>')
+S["S3"] = ("Всё в iPhone", "Каждая вставка показана на экране айфона на мягком голубом градиенте: чат, генерация, уведомления. Как в сценах 24 и 31.", {
+    "a": '<div style="position:absolute;inset:0;background:linear-gradient(180deg,#eaf3ff,#dceaff)"></div>'
+         f'<div class="phone"><div class="scr">{LOCK}<div class="di"></div>'
+         f'<div style="position:absolute;left:0;right:0;top:120px;text-align:center;color:rgba(255,255,255,.9);font-size:34px;font-weight:600">Таймер</div>'
+         f'<div style="position:absolute;left:0;right:0;top:180px;text-align:center;color:#fff;font-size:200px;font-weight:600;letter-spacing:-7px">20:00</div></div></div>',
+    "b": '<div style="position:absolute;inset:0;background:#f2f2f4"></div>'
+         f'<div class="phone"><div class="scr"><div class="di"></div><div class="sb"><span>14:02</span><span>●●●</span></div>'
+         f'<div style="position:absolute;left:0;right:0;top:96px;height:150px;border-bottom:1px solid #e5e5ea;text-align:center;background:rgba(249,249,251,.95)">'
+         f'<div style="width:74px;height:74px;border-radius:50%;margin:12px auto 6px;background:linear-gradient(150deg,#ffc56b,#ff9f0a);display:grid;place-items:center">{ic("user", 44, "#fff")}</div>'
+         f'<b style="font-size:26px;font-weight:500">Клиент</b></div>'
+         f'<div style="position:absolute;left:28px;right:28px;top:290px;display:flex;flex-direction:column;gap:16px;align-items:flex-start">'
+         f'<div class="msg in" style="font-size:32px;padding:18px 28px;border-radius:36px">Хочу вау-картину 🙏</div>'
+         f'<img class="ph-photo" src="{A}before.jpg" style="width:400px;height:560px;border-radius:30px;object-position:50% 45%"></div></div></div>',
+    "c": '<div style="position:absolute;inset:0;background:linear-gradient(180deg,#eaf3ff,#dceaff)"></div>'
+         f'<div class="phone"><div class="scr" style="background:#000"><div class="di"></div>'
+         f'<img src="{A}sketch.jpg" style="position:absolute;left:0;top:260px;width:100%;height:640px;object-fit:cover;object-position:1% 50%">'
+         f'<div style="position:absolute;left:0;right:0;top:960px;display:flex;justify-content:center"><div style="height:84px;padding:0 34px;border-radius:42px;background:rgba(255,255,255,.16);color:#fff;display:flex;align-items:center;gap:12px;font-size:32px;font-weight:600">{ic("sparkle", 34, "#fff")}Создано за 2 мин</div></div></div></div>',
+    "d": '<div style="position:absolute;inset:0;background:linear-gradient(180deg,#eaf3ff,#dceaff)"></div>'
+         f'<div class="phone"><div class="scr">{LOCK}<div class="di"></div>'
+         f'<div style="position:absolute;left:0;right:0;top:150px;text-align:center;color:#fff;font-size:180px;font-weight:600;letter-spacing:-6px">14:05</div>'
+         f'<div style="position:absolute;left:24px;right:24px;bottom:150px;display:flex;flex-direction:column;gap:12px">'
+         f'<div class="nt"><div class="av" style="background:linear-gradient(150deg,#ffc56b,#ff9f0a)">{ic("chat", 46, "#fff")}</div><div><b>Клиент</b><span>Вау!! Беру 😍</span></div><em>сейчас</em></div>'
+         f'<div class="nt"><div class="av" style="background:linear-gradient(180deg,#5bf675,#0cbd2a)">{ic("check", 46, "#fff")}</div><div><b>Аванс получен</b><span>Оплата за картину</span></div><em>сейчас</em></div></div></div></div>',
+    "e": subs("F11", "заказ", "мой"),
+})
+
+# ── S4 «Бирюза и золото»: Apple-минимализм, но акцент взят из картины — бирюза и золото (05, 09, 12, 15)
+TEAL_BG = '<div style="position:absolute;inset:0;background:radial-gradient(70% 45% at 30% 30%, rgba(48,176,199,.22), transparent 70%), radial-gradient(60% 40% at 80% 80%, rgba(201,162,78,.18), transparent 70%), #f7f7f5"></div>'
+S["S4"] = ("Бирюза и золото", "Тот же Apple-минимализм, но цвет взят из картин: бирюза и золото вместо синего. Мягкие пятна на светлом фоне, рамки-картины.", {
+    "a": TEAL_BG + '<div class="col" style="top:380px"><div class="kick">всего за</div>'
+         '<div class="tg" style="font-size:420px;font-weight:800;letter-spacing:-22px;line-height:1;margin-top:30px">20</div>'
+         '<div class="ttl" style="font-size:130px;margin-top:10px">минут</div></div>',
+    "b": TEAL_BG + chat_ios(in_style="background:#fff;box-shadow:0 10px 30px rgba(15,90,105,.10)"),
+    "c": TEAL_BG + f'<div class="col" style="top:340px"><div class="pill" style="background:#fff;box-shadow:0 20px 50px rgba(15,90,105,.14)">{ic("sparkle", 44, "var(--teal)")}эскиз · 2 минуты</div>'
+         f'<div style="position:relative;width:900px;height:900px;margin-top:70px">'
+         f'<div class="frame" style="position:absolute;left:0;top:60px;transform:rotate(-5deg)"><img src="{A}sketch.jpg" style="width:420px;height:440px;object-position:1% 50%"></div>'
+         f'<div class="frame" style="position:absolute;right:0;top:220px;transform:rotate(4deg)"><img src="{A}sketch.jpg" style="width:420px;height:440px;object-position:99% 50%"></div></div></div>',
+    "d": TEAL_BG + f'<div class="col" style="top:520px"><div style="position:relative;display:flex;align-items:center;gap:30px;padding:46px 70px;border-radius:60px;'
+         f'background:linear-gradient(120deg,var(--teal),var(--teal-d));color:#fff;box-shadow:0 30px 70px rgba(15,127,147,.35)">{ic("check", 90, "#fff")}'
+         f'<div style="text-align:left"><div style="font-size:84px;font-weight:700;letter-spacing:-2px">Аванс</div><div style="font-size:44px;opacity:.9">получен</div></div>'
+         f'<i style="position:absolute;left:50%;bottom:-22px;width:48px;height:48px;margin-left:-24px;background:var(--teal-d);border-radius:8px;transform:rotate(45deg)"></i></div>'
+         f'<div class="frame" style="margin-top:110px;transform:rotate(-2deg)"><img src="{A}live_5.5.jpg" style="width:560px;height:560px"></div></div>',
+    "e": subs("F11", "заказ", "мой") + '<div class="abs" style="left:430px;width:220px;top:1355px;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--teal),var(--gold))"></div>',
+})
+
+FR = {"a": "Хук «всего за 20 минут»", "b": "Клиент пишет + фото интерьера", "c": "Эскиз в нейросети за 2 минуты",
+      "d": "Шлю заказчику → аванс", "e": "Спикер с субтитрами («Заказ мой»)"}
+
+def main():
+    CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    OUT = ROOT / "styles"
+    OUT.mkdir(exist_ok=True)
+    (ROOT / "out").mkdir(exist_ok=True)
+    only = set(sys.argv[1:])
+    data = []
+    for sid, (title, note, frames) in S.items():
+        item = {"id": sid, "title": title, "note": note, "frames": []}
+        for k, html in frames.items():
+            name = f"{sid}_{k}"
+            item["frames"].append({"k": k, "label": FR[k], "img": f"styles/{name}.jpg"})
+            if only and sid not in only and name not in only:
+                continue
+            p = OUT / f"{name}.html"
+            p.write_text(f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body><div id="root">{html}</div></body></html>')
+            png = ROOT / "out" / f"{name}.png"
+            subprocess.run([CHROME, "--headless=new", "--hide-scrollbars", "--force-device-scale-factor=1", "--window-size=1080,1920",
+                            "--virtual-time-budget=3000", "--allow-file-access-from-files", f"--screenshot={png}", p.as_uri()], check=True, capture_output=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(png), "-vf", "scale=540:960", "-q:v", "3", str(OUT / f"{name}.jpg")], check=True)
+            print("ok", name, flush=True)
+        data.append(item)
+    (ROOT / "styles.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
+
+
+if __name__ == "__main__":
+    main()

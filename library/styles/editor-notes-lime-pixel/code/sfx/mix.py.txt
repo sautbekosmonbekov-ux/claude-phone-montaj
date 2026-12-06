@@ -1,0 +1,38 @@
+"""Сведение: картинка + голос дорожки → −14 LUFS (линейно + лимитер), эффекты как есть (пик −20 дБ).
+Музыка опционально: приводится к −30 LUFS и приглушается под голос. Запуск: python3 mix.py видео.mp4 выход.mp4 [музыка] [начало_с]"""
+import json, pathlib, subprocess, sys
+
+ROOT = pathlib.Path(__file__).resolve().parent
+RAW = ROOT.parent / "vo_cut.wav"   # дорожка с вырезанной паузой
+SFX = ROOT / "sfx_final.wav"
+TARGET, MUSIC_LUFS, LEN = -14.0, -30.0, 41.13
+video, out = sys.argv[1], sys.argv[2]
+music = sys.argv[3] if len(sys.argv) > 3 else None
+mstart = float(sys.argv[4]) if len(sys.argv) > 4 else 0.0
+
+
+def lufs(path, ss=0.0, t=None):
+    cmd = ["ffmpeg", "-ss", str(ss)] + (["-t", str(t)] if t else []) + ["-i", str(path), "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"]
+    r = subprocess.run(cmd, capture_output=True, text=True).stderr
+    return float(json.loads(r[r.rfind("{"):r.rfind("}") + 1])["input_i"])
+
+
+gain = TARGET - lufs(RAW)
+inputs = ["-i", video, "-i", str(RAW), "-i", str(SFX)]
+# Lo-Fi на фразе титула, сила 50%: половина сухого голоса + половина «узкой» копии (полоса 350–3200 Гц, грубее разрядность).
+# Границы окна плавные (50 мс), поэтому щелчков на входе и выходе нет; остальной голос сухой.
+LOFI = (6.15, 10.35)
+G = f"clip((t-{LOFI[0]})/0.05,0,1)*clip(({LOFI[1]}-t)/0.05,0,1)"
+fc = (f"[1:a]volume={gain:.2f}dB,asplit[d][w];[d]volume='1-0.5*{G}':eval=frame[dry];"
+      f"[w]highpass=f=350,lowpass=f=3200,acrusher=bits=7:mode=lin:samples=3:aa=0.6,volume='0.5*{G}':eval=frame,volume=3dB[wet];"
+      f"[dry][wet]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:level=false[v];")
+mix, n = "[v][2:a]", 2
+if music:
+    mdb = MUSIC_LUFS - lufs(music, mstart, LEN)
+    inputs += ["-ss", str(mstart), "-i", music]
+    fc += (f"[3:a]atrim=0:{LEN},asetpts=PTS-STARTPTS,volume={mdb:.2f}dB,afade=t=in:d=1,afade=t=out:st={LEN - 2.5}:d=2.5[m];[v]asplit[v][sc];"
+           f"[m][sc]sidechaincompress=threshold=0.05:ratio=4:attack=60:release=500[md];")
+    mix += "[md]"; n = 3
+fc += f"{mix}amix=inputs={n}:duration=first:normalize=0[a]"
+subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", fc, "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", out], check=True)
+print(f"готово: {out} | голос {gain:+.1f} дБ")

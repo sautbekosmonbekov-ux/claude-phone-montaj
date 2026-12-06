@@ -1,0 +1,23 @@
+"""«Гастро». Сведение: картинка из рендера + голос БЕЗ обработки (просьба пользователя 2026-11-11: исходник хороший) + эффекты. Музыки нет.
+Запуск: python3 work/sfx/mix.py work/render/gfx_vN.mp4 ../Final/выход.mp4"""
+import json, pathlib, subprocess, sys
+
+W = pathlib.Path(__file__).resolve().parents[1]
+VO, SFX = W / "vo.wav", W / "sfx/sfx_final.wav"
+LEN = json.load(open(W / "events.json"))["dur"]
+VCHAIN = ("highpass=f=90,acompressor=threshold=-22dB:ratio=3:attack=6:release=100:makeup=1.5,afftdn=nf=-36:nr=24:tn=1,"
+          "agate=threshold=0.012:ratio=2.5:attack=4:release=180:range=0.25,deesser=i=0.4,equalizer=f=3500:t=q:w=1:g=2")
+
+
+def lufs(path, af=""):
+    r = subprocess.run(["ffmpeg", "-i", str(path), "-t", str(LEN), "-vn", "-af", (af + "," if af else "") + "loudnorm=print_format=json", "-f", "null", "-"],
+                       capture_output=True, text=True).stderr
+    return float(json.loads(r[r.rfind("{"):r.rfind("}") + 1])["input_i"])
+
+
+video, out = sys.argv[1], sys.argv[2]
+gain = 0.0
+fc = "[1:a]anull[v];[v][2:a]amix=inputs=2:duration=first:normalize=0[a]"
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-i", str(VO), "-i", str(SFX), "-filter_complex", fc, "-map", "0:v", "-map", "[a]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", "-t", str(LEN), out], check=True)
+print(f"готово: {out} | голос {gain:+.1f} дБ, итог {lufs(out):.1f} LUFS")

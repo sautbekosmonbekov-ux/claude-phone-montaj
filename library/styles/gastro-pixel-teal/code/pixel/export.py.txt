@@ -1,0 +1,21 @@
+"""Спрайт-листы для HyperFrames: полоска кадров (сетка 1×, увеличение в браузере с image-rendering:pixelated).
+→ ../hf/assets/px/<имя>.png + ../hf/assets/px/px.json {имя: [w, h, кадров]}"""
+import json, pathlib
+import numpy as np
+from PIL import Image
+from pix import SPRITES, CHECK_N
+
+OUT = pathlib.Path(__file__).resolve().parent.parent / "hf/assets/px"
+OUT.mkdir(parents=True, exist_ok=True)
+SETS = {"cow_idle": ("cow", 36, {}), "cow_walk": ("cow", 12, {"walk": True}), "farm_bottle": ("farm_bottle", 36, {}), "carton": ("carton", 24, {}),
+        "germ": ("germ", 60, {}), "fish": ("fish", 56, {}), "sushi": ("sushi", 12, {}), "farmer": ("farmer", 30, {}), "ask": ("ask", 1, {}),
+        "drumstick": ("drumstick", 1, {}), "steak": ("steak", 1, {}), "shield": ("shield", 24, {}), "heart": ("heart", 1, {}), "puff": ("puff", 7, {}), "check": ("check", CHECK_N, {}), "carrot": ("carrot", 12, {})}
+meta = {}
+for name, (spr, n, kw) in SETS.items():
+    fr = [SPRITES[spr](i, **kw) for i in range(n)]
+    h, w = fr[0].shape[:2]
+    assert all(f.shape == fr[0].shape for f in fr), name
+    Image.fromarray(np.concatenate(fr, axis=1)).save(OUT / f"{name}.png")
+    meta[name] = [w, h, n]
+json.dump(meta, open(OUT / "px.json", "w"))
+print(meta)

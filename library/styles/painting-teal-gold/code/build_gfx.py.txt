@@ -1,0 +1,406 @@
+"""Композиция ролика «Вау-картина» (стиль S4 «Бирюза и золото», выбран 2026-11-09) → work/hf/index.html + work/events.json.
+Спикер (assets/base.mp4 из cut.py) + камера (наезды по линии глаз) + субтитры SF Pro белые + вставки + вспышки.
+Время везде — время ролика (cut.json). Рендер: cd work/hf && npx --yes hyperframes@0.9.9 render -o ../render/gfx.mp4"""
+import json, pathlib, re, sys
+
+W = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(W / "review"))
+from build_styles import CSS as BASE, ic, TEAL_BG  # noqa: E402
+from build_s4 import CSS as S4CSS, app  # noqa: E402
+
+CUT = json.load(open(W / "cut.json"))
+DUR = CUT["dur"]
+WORDS = CUT["words"]
+A = "assets/"
+EYES = "550px 560px"          # точка масштабирования камеры — линия глаз (macOS Vision: лицо cx≈550, cy≈620)
+EV = []                       # события для звука: (время, тип)
+JS = []                       # строки GSAP
+HTML = []
+norm = lambda x: x.strip(" ,.?!-—").lower().replace("ё", "е")
+
+
+def t(word, after=0.0):
+    return next(w["s"] for w in WORDS if w["s"] >= after - .01 and norm(w["w"]) == norm(word))
+
+
+def disp(w):
+    return w.strip(",.")
+
+
+# ────────── вставки (времена) ──────────
+I1 = (t("всего"), t("обалдеет"))            # «Всего за 20 минут он» — крупная «20»
+B2 = (t("заказ"), t("и", 8.4))               # «и заказ уже ваш» — облачко на груди
+I2 = (t("никаких"), t("так"))                # «никаких сложных приложений… на айфонах» — иконки гаснут
+IC4 = (t("инструментом"), t("клиент"))       # иконка у плеча
+I3 = (t("клиент"), t("я", 21))               # чат: «Клиент пишет…», «Присылает фото…»
+I4 = (t("я", 21), t("за", 23.5))             # окно нейросети
+I5 = (t("за", 23.5), t("и", 26.5))           # было / стало
+V1 = (t("оживляю"), t("и", 30.5))            # оживлённое видео на весь экран (B-roll)
+I6 = (t("и", 30.5), t("он", 32))             # отправлено → «Аванс получен»
+B11 = (t("заказ", 34), t("как", 34.5))       # кнопка «Заказ мой»
+I7 = (t("рассказала"), DUR)                  # концовка «рассказала в описании»
+FLASH = [I1[0], I3[0], V1[0], B11[0]]        # 4 вспышки на смысловых стыках
+BUNDLES = [I3[0], V1[0], B11[0]]             # связки «длинный вуш + тихий райзер»
+LONG = [I1[0], I2[0]]                        # ещё пара просто длинных вушей
+SOFT = [I4[0], I5[0], I6[0], I7[0]]          # тихие глухие свуши на смене вставок
+
+
+def clip(id_, a, b, cls, inner, track, z):
+    HTML.append(f'<div class="clip {cls}" id="{id_}" data-start="{a:.3f}" data-duration="{b - a:.3f}" data-track-index="{track}" style="z-index:{z}">{inner}</div>')
+
+
+def rise(sel, at, y=40, dur=.45, blur=10):
+    JS.append(f'tl.from("{sel}",{{opacity:0,y:{y},filter:"blur({blur}px)",duration:{dur},ease:"power3.out"}},{at:.3f});')
+
+
+def pop(sel, at, s=.5, dur=.5, ease="back.out(1.7)", ev="pop"):
+    JS.append(f'tl.from("{sel}",{{opacity:0,scale:{s},duration:{dur},ease:"{ease}"}},{at:.3f});')
+    if ev:
+        EV.append((at, ev))
+
+
+def bgdrift(id_, a, b):
+    JS.append(f'tl.fromTo("#{id_} .bgz",{{scale:1.1}},{{scale:1,duration:{b - a:.3f},ease:"sine.out",immediateRender:false}},{a:.3f});')
+
+
+BG = f'<div class="bgz" style="position:absolute;inset:0">{TEAL_BG}</div>'
+
+# ────────── субтитры ──────────
+# (мелкие слова, крупные слова, конец группы, верх блока). Слова берутся из дорожки по порядку, начиная с курсора.
+CAPS = [
+    ("вы не представляете,", "", None, 1130),
+    ("насколько просто", "удивить заказчика.", I1[0], 1130),
+    ("он", "обалдеет", None, 1130),
+    ("от вашего сервиса", "", B2[0], 1130),
+    ("и нет, вам", "не нужно", I2[0], 1130),
+    ("так делаю я,", "", None, 1130),
+    ("и я хочу поделиться", "", None, 1130),
+    ("этим", "инструментом", I3[0], 1130),
+    ("и затем, чтобы он", "", None, 1130),
+    ("совсем был", "в ауте,", V1[0], 1130),
+    ("", "оживляю", None, 860),
+    ("его в интерьере.", "", None, 860),
+    ("шлю заказчику", "", I6[0], 860),
+    ("он даже не успевает", "", None, 1130),
+    ("", "передумать.", B11[0], 1130),
+    ("как сделать такое,", "", I7[0], 1130),
+]
+cursor, groups = 0.0, []
+for small, key, end, top in CAPS:
+    ws = []
+    for tok in (small + " " + key).split():
+        x = t(tok, cursor)
+        ws.append((tok, x, tok in key.split() and tok not in small.split()))
+        cursor = x + .01
+    groups.append([small, key, end, top, ws])
+for i, g in enumerate(groups):          # конец группы = начало следующей, если не задан
+    if g[2] is None:
+        g[2] = groups[i + 1][4][0][1]
+prev_end = 0.0
+for i, (small, key, end, top, ws) in enumerate(groups):
+    a = max(ws[0][1], prev_end)
+    for x0, x1 in (I1, B2, I2, I3, I4, I5, I6, B11, I7):      # субтитры не заходят на вставки
+        if x0 - .01 <= a < x1:
+            a = x1
+    prev_end = end
+    sm = " ".join(f'<span class="w" id="c{i}w{k}">{disp(w)}</span>' for k, (w, x, big) in enumerate(ws) if not big)
+    def kw(k, w):
+        if norm(w) == "удивить":     # выбран H4: слово в бирюзовой стеклянной капсуле, капсула чуть ниже слова (слово по центру)
+            return f'<span class="glp" id="c{i}p"><span class="w wp" id="c{i}w{k}">{disp(w)}</span></span><br>'
+        return f'<span class="w" id="c{i}w{k}">{disp(w)}</span>'
+    kk = " ".join(kw(k, w) for k, (w, x, big) in enumerate(ws) if big).replace("<br> ", "<br>")
+    halo = '<div class="halo"></div>' if top == 860 else ""
+    inner = halo + f'<div class="col" style="top:{top}px">' + (f'<div class="sub">{sm}</div>' if sm else "") + (f'<div class="key">{kk}</div>' if kk else "") + "</div>"
+    clip(f"c{i}", a, end, "cap", inner, 7, 40)
+    n_small = 0
+    for k, (w, x, big) in enumerate(ws):
+        at = max(x, a)
+        if big and norm(w) == "удивить":
+            JS.append(f'tl.from("#c{i}p",{{opacity:0,scale:.6,duration:.5,ease:"back.out(1.8)"}},{at:.3f});')
+            JS.append(f'tl.from("#c{i}w{k}",{{opacity:0,y:30,duration:.38,ease:"power3.out"}},{at + .06:.3f});')
+            EV.append((at + .07, "click5"))
+        elif big:
+            JS.append(f'tl.from("#c{i}w{k}",{{opacity:0,y:60,scale:.86,filter:"blur(10px)",duration:.42,ease:"power3.out"}},{at:.3f});')
+            EV.append((at + .07, "click5"))
+        else:
+            JS.append(f'tl.from("#c{i}w{k}",{{opacity:0,y:30,duration:.32,ease:"power3.out"}},{at:.3f});')
+            n_small += 1
+            if n_small <= 5:
+                EV.append((at + .07, "click"))
+
+# ────────── камера ──────────
+CAM = [  # (время, масштаб, длительность перехода; 0 — прямая склейка)
+    (0.0, 1.0, 0), (0.0, 1.08, I1[0]),                     # хук: медленный наезд
+    (I1[1], 1.22, 0), (I1[1] + .01, 1.27, B2[1] - I1[1] - .01),   # после «20 минут» — крупно
+    (B2[1], 1.0, 0),                                       # «и нет, вам не нужно» — общий
+    (I2[1], 1.0, 0), (t("поделиться"), 1.2, 1.2),          # «поделиться» — плавный наезд
+    (I5[1], 1.2, 0), (I5[1] + .01, 1.25, V1[0] - I5[1] - .01),
+    (I6[1], 1.0, 0), (t("передумать"), 1.12, .6),
+    (B11[0], 1.3, 0), (B11[0] + .01, 1.24, .5),            # «Заказ мой» — удар наездом
+    (B11[1], 1.0, 0), (B11[1] + .01, 1.08, I7[0] - B11[1] - .01),
+]
+JS.append(f'tl.set("#a-roll",{{transformOrigin:"{EYES}",scale:1}},0);')
+prev_s = 1.0
+for x, s, d in CAM:
+    if abs(s - prev_s) > .1:
+        EV.append((x, "zoom"))
+    prev_s = s
+    if d == 0:
+        JS.append(f'tl.set("#a-roll",{{scale:{s}}},{x:.3f});')
+    else:
+        ease = "sine.inOut" if d > 1.5 else "power2.inOut"
+        JS.append(f'tl.to("#a-roll",{{scale:{s},duration:{d:.3f},ease:"{ease}"}},{x:.3f});')
+
+# ────────── вставки ──────────
+# HK: хук — иконки по бокам от субтитров, с сиянием и покачиванием
+HK = (0.0, I1[0])
+glow = lambda c: f'<i class="glw" style="background:radial-gradient(circle, {c} 0%, transparent 65%)"></i>'
+clip("hk", HK[0], HK[1], "ins2",
+     f'<div class="abs hki" id="hk1" style="left:84px;top:1000px;transform:rotate(-10deg)">{glow("rgba(255,214,10,.55)")}{app("photos", 150)}</div>'
+     f'<div class="abs hki" id="hk2" style="left:860px;top:1010px;transform:rotate(10deg)">{glow("rgba(48,176,199,.7)")}{app("ai", 150)}</div>'
+     f'<div class="abs hki" id="hk3" style="left:880px;top:1420px;transform:rotate(-6deg)">{glow("rgba(52,199,89,.6)")}{app("msgs", 118, badge="1")}</div>', 6, 30)
+for k, at in enumerate([0.12, t("представляете,") + .1, t("заказчика.")]):
+    JS.append(f'tl.from("#hk{k + 1}",{{opacity:0,scale:0,rotation:-30,duration:.55,ease:"back.out(2)"}},{at:.3f});')
+    JS.append(f'tl.to("#hk{k + 1}",{{y:-16,duration:.8,ease:"sine.inOut",yoyo:true,repeat:3}},{at + .55:.3f});')
+    JS.append(f'tl.fromTo("#hk{k + 1} .glw",{{opacity:.5,scale:.85}},{{opacity:1,scale:1.15,duration:.6,ease:"sine.inOut",yoyo:true,repeat:5,immediateRender:false}},{at:.3f});')
+    EV.append((at, "pop"))
+JS.append(f'tl.from("#hk3 .bd",{{scale:0,duration:.35,ease:"back.out(3)"}},{t("заказчика.") + .35:.3f});')
+EV.append((t("заказчика.") + .35, "popq"))
+
+# I1: «всего за 20 минут»
+a, b = I1
+clip("i1", a, b, "ins", BG + '<div class="col" style="top:440px"><div class="kick" id="i1k" style="color:var(--ink-2);font-size:56px"><span class="w">всего</span> <span class="w">за</span></div>'
+     '<div class="tg" id="i1n" style="font-size:420px;font-weight:800;letter-spacing:-22px;line-height:1;margin-top:30px;padding:0 30px">20</div>'
+     '<div class="ttl" id="i1m" style="font-size:130px;margin-top:10px">минут</div></div>', 3, 20)
+bgdrift("i1", a, b)
+JS.append(f'tl.from("#i1k .w",{{opacity:0,y:30,duration:.32,ease:"power3.out",stagger:.3}},{a:.3f});')
+EV += [(a + .07, "click"), (a + .37, "click")]
+pop("#i1n", t("20"), s=.4, dur=.6, ev="click5")
+rise("#i1m", t("минут"))
+EV.append((t("минут") + .07, "click5"))
+
+# B2: облачко «Заказ ваш» на груди
+a, b = B2
+clip("b2", a, b, "ins2", '<div class="col" style="top:1160px"><div id="b2p" style="position:relative;display:flex;align-items:center;gap:26px;padding:36px 60px;border-radius:56px;'
+     f'background:linear-gradient(120deg,var(--teal),var(--teal-d));color:#fff;box-shadow:0 30px 70px rgba(15,127,147,.35)">{ic("check", 76, "#fff")}'
+     '<span style="font-size:72px;font-weight:700;letter-spacing:-2px">Заказ ваш</span>'
+     '<i style="position:absolute;left:50%;top:-20px;width:44px;height:44px;margin-left:-22px;background:var(--teal);border-radius:8px;transform:rotate(45deg)"></i></div></div>', 6, 30)
+pop("#b2p", a, s=.5, dur=.55)
+EV.append((t("уже", 7.5) + .07, "click5"))
+
+# I2: айфон — иконки сложных приложений гаснут, снизу выезжает карточка «Скачивать не нужно»
+a, b = I2
+icons = [("#7d7aff", "#5e5ce6", "pencil"), ("#ff6482", "#ff2d55", "camera"), ("#ffb340", "#ff9f0a", "gear"),
+         ("#40c8e0", "#30b0c7", "globe"), ("#af52de", "#8e3ec0", "bolt"), ("#64d2ff", "#0a84ff", "chart")]
+grid = "".join(f'<div class="ii" style="display:flex;flex-direction:column;align-items:center;gap:10px"><div class="app" style="width:120px;height:120px;background:linear-gradient(160deg,{c1},{c2})">{ic(g, 70, "#fff")}</div>'
+               f'<span style="font-size:22px;color:#3a3a3c">{n}</span></div>' for (c1, c2, g), n in zip(icons, ["Редактор", "Камера Pro", "Настройки", "3D Studio", "Эффекты", "Аналитика"]))
+dl = ('<svg viewBox="0 0 24 24" style="width:150px;height:150px;fill:none;stroke:#0f7f93;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round">'
+      '<path d="M7 18.5h10.5a4.5 4.5 0 0 0 .6-8.96A6.5 6.5 0 0 0 5.6 9.2 4.7 4.7 0 0 0 7 18.5z"/><path d="M12 9.5v6M9.5 13l2.5 2.5 2.5-2.5"/>'
+      '<path d="M3.5 3.5l17 17" style="stroke:#ff3b30;stroke-width:2.2"/></svg>')
+clip("i2", a, b, "ins", BG + '<div class="abs" id="i2ph" style="left:250px;top:330px;width:583px;height:1180px;filter:drop-shadow(0 40px 60px rgba(15,60,80,.25))">'
+     '<div style="position:absolute;left:31px;top:27px;width:519px;height:1125px;border-radius:70px;overflow:hidden;background:linear-gradient(180deg,#f2f6f8,#e9eef1)">'
+     '<div style="position:absolute;left:44px;top:30px;font-size:24px;font-weight:600">9:41</div><div style="position:absolute;right:40px;top:30px;font-size:20px;font-weight:600">●●●</div>'
+     f'<div id="i2g" style="position:absolute;left:30px;right:30px;top:140px;display:grid;grid-template-columns:repeat(3,1fr);row-gap:40px;justify-items:center">{grid}</div>'
+     f'<div id="i2s" style="position:absolute;left:14px;right:14px;bottom:14px;height:540px;border-radius:58px;background:#fff;box-shadow:0 -10px 40px rgba(0,0,0,.12);'
+     f'display:flex;flex-direction:column;align-items:center;padding-top:60px">{dl}'
+     '<div class="ttl" id="i2t" style="font-size:66px;letter-spacing:-2px;margin-top:30px;text-align:center;line-height:1.05"><span class="w">Скачивать</span><br><span class="w">не</span> <span class="w">нужно</span></div>'
+     f'<div id="i2c" style="margin-top:34px;width:90px;height:90px;border-radius:50%;background:#34c759;display:grid;place-items:center">{ic("check", 58, "#fff")}</div></div>'
+     f'</div><img src="{A}iphone_frame.webp" style="position:absolute;inset:0;width:100%;height:100%"></div>', 3, 20)
+bgdrift("i2", a, b)
+JS.append(f'tl.from("#i2ph",{{y:260,opacity:0,filter:"blur(12px)",duration:.5,ease:"power3.out"}},{a:.3f});')
+JS.append(f'tl.from("#i2 .ii",{{opacity:0,scale:0,duration:.45,ease:"back.out(1.8)",stagger:.06}},{a + .2:.3f});')
+EV += [(a + .2 + k * .06, "popq") for k in range(6)]
+g0 = t("которые", a)
+JS.append(f'tl.to("#i2g",{{filter:"grayscale(1)",opacity:.35,duration:.5,ease:"power2.inOut"}},{g0:.3f});')
+s_at = t("только", a)
+JS.append(f'tl.from("#i2s",{{y:600,duration:.55,ease:"power3.out"}},{s_at - .15:.3f});')
+EV.append((s_at - .15, "soft"))
+JS.append(f'tl.from("#i2t .w",{{opacity:0,y:40,filter:"blur(8px)",duration:.38,ease:"power3.out",stagger:.14}},{s_at + .15:.3f});')
+EV += [(s_at + .15 + .07, "click5"), (s_at + .29 + .07, "click5"), (s_at + .43 + .07, "click5")]
+pop("#i2c", s_at + .6, s=0, dur=.45, ease="back.out(2.5)")
+
+# IC4: иконка-инструмент у плеча
+a, b = IC4
+clip("ic4", a, b, "ins2", f'<div class="abs" id="ic4i" style="left:640px;top:1000px">{glow("rgba(48,176,199,.85)")}{app("ai", 140)}</div>', 6, 30)
+JS.append(f'tl.fromTo("#ic4i .glw",{{opacity:.55,scale:.8}},{{opacity:1,scale:1.25,duration:.5,ease:"sine.inOut",yoyo:true,repeat:3,immediateRender:false}},{a:.3f});')
+JS.append(f'tl.from("#ic4i",{{opacity:0,scale:0,rotation:-25,duration:.55,ease:"back.out(2)"}},{a:.3f});')
+JS.append(f'tl.to("#ic4i",{{y:-10,rotation:6,duration:.7,ease:"sine.inOut",yoyo:true,repeat:1}},{a + .55:.3f});')
+EV.append((a, "pop"))
+
+# I3: переписка — колонка (заголовок → сообщение → фото), при фото колонка уезжает вверх; всё в зоне Z1
+a, b = I3
+SH = "box-shadow:0 14px 40px rgba(15,90,105,.12)"
+clip("i3", a, b, "ins", BG + '<div class="abs" id="i3c" style="left:70px;right:70px;top:700px;display:flex;flex-direction:column;align-items:flex-start;gap:28px">'
+     f'<div id="i3h" style="align-self:center;display:flex;align-items:center;gap:26px">{app("msgs", 120)}'
+     '<span style="font-size:58px;font-weight:700;letter-spacing:-1px">Клиент</span></div>'
+     '<div style="position:relative">'
+     f'<div class="abs" id="i3t" style="left:0;top:0"><div class="msg in typ" style="background:#fff;{SH};display:flex;gap:16px;padding:40px 46px"><i></i><i></i><i></i></div></div>'
+     f'<div id="i3m"><div class="msg in" style="background:#fff;{SH};font-size:60px;padding:30px 42px;border-radius:54px;max-width:900px">'
+     'Хочу <span id="i3w" style="font-weight:700">вау-картину</span> в гостиную 🙏</div></div></div>'
+     f'<div id="i3p"><div class="msg in" style="padding:14px;background:#fff;{SH};border-radius:56px">'
+     f'<img src="{A}before.jpg" style="display:block;width:540px;height:740px;border-radius:44px;object-fit:cover;object-position:50% 45%"></div></div></div>', 3, 20)
+bgdrift("i3", a, b)
+pop("#i3h", a + .05, s=.6, dur=.5)
+m_at = t("хочет", a)
+JS.append(f'tl.set("#i3m",{{opacity:0}},{a:.3f});')
+JS.append(f'tl.from("#i3t",{{opacity:0,scale:.6,transformOrigin:"0% 100%",duration:.3,ease:"back.out(2)"}},{a + .3:.3f});')
+JS.append(f'tl.to("#i3t .typ i",{{y:-14,duration:.16,ease:"sine.inOut",yoyo:true,repeat:5,stagger:.08}},{a + .4:.3f});')
+JS.append(f'tl.set("#i3t",{{opacity:0}},{m_at:.3f});')
+JS.append(f'tl.fromTo("#i3m",{{opacity:0,scale:.6}},{{opacity:1,scale:1,transformOrigin:"0% 100%",duration:.45,ease:"back.out(1.7)",immediateRender:false}},{m_at:.3f});')
+EV.append((m_at, "msg"))
+w_at = t("вау-картины.", a)
+JS.append(f'tl.to("#i3w",{{color:"#0f7f93",duration:.25,ease:"power2.out"}},{w_at:.3f});')
+JS.append(f'tl.fromTo("#i3m",{{scale:1}},{{scale:1.05,duration:.18,yoyo:true,repeat:1,ease:"power2.out",transformOrigin:"0% 100%",immediateRender:false}},{w_at:.3f});')
+EV.append((w_at + .05, "click5"))
+p_at = t("присылает", a)
+JS.append(f'tl.set("#i3p",{{opacity:0}},{a:.3f});')
+JS.append(f'tl.to("#i3c",{{y:-380,duration:.6,ease:"power3.inOut"}},{p_at - .1:.3f});')
+JS.append(f'tl.fromTo("#i3p",{{opacity:0,y:160,scale:.9,filter:"blur(14px)"}},{{opacity:1,y:0,scale:1,filter:"blur(0px)",duration:.6,ease:"power3.out",immediateRender:false}},{p_at:.3f});')
+EV.append((p_at, "msg"))
+JS.append(f'tl.to("#i3p img",{{scale:1.04,duration:{b - p_at:.3f},ease:"sine.out"}},{p_at:.3f});')
+
+# I4: окно нейросети
+a, b = I4
+prompt = "бирюзовый лотос, золото"
+pchars = "".join(f'<span class="ch">{c}</span>' for c in prompt)
+clip("i4", a, b, "ins", BG + f'<div class="abs card4" id="i4w" style="left:70px;right:70px;top:400px;padding:40px 44px 50px">'
+     f'<div style="display:flex;align-items:center;gap:20px;font-size:38px;font-weight:700">{app("ai", 76)}Нейросеть<span style="margin-left:auto;color:var(--ink-3);font-weight:500">2:00</span></div>'
+     f'<div class="inp" style="margin-top:34px;color:var(--ink)"><span id="i4p">{pchars}</span><div class="go" id="i4go" style="background:linear-gradient(120deg,var(--teal),var(--teal-d))">{ic("sparkle", 34, "#fff")}Создать</div></div>'
+     f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:36px"><img class="i4r" src="{A}sketch.jpg" style="width:100%;height:600px;object-fit:cover;object-position:1% 50%;border-radius:28px">'
+     f'<img class="i4r" src="{A}sketch.jpg" style="width:100%;height:600px;object-fit:cover;object-position:99% 50%;border-radius:28px"></div></div>', 3, 20)
+bgdrift("i4", a, b)
+rise("#i4w", a, y=90, dur=.45, blur=14)
+JS.append(f'tl.from("#i4p .ch",{{opacity:0,duration:.01,stagger:.028}},{a + .3:.3f});')
+EV.append((a + .3, "keys"))
+go_at = t("создаю", a)
+JS.append(f'tl.to("#i4go",{{scale:.9,duration:.1,yoyo:true,repeat:1,ease:"power2.out"}},{go_at:.3f});')
+EV.append((go_at, "click5"))
+JS.append(f'tl.from(".i4r",{{opacity:0,scale:.9,filter:"blur(24px)",duration:.55,ease:"power3.out",stagger:.15}},{go_at + .2:.3f});')
+EV += [(go_at + .2, "popq"), (go_at + .35, "popq")]
+
+# I5: было / стало
+a, b = I5
+fr = lambda src, pos, rot: (f'<div class="frame" style="transform:rotate({rot}deg)"><img src="{A}{src}" style="width:760px;height:540px;object-position:{pos}"></div>')
+clip("i5", a, b, "ins", BG + '<div class="col" style="top:280px">'
+     f'<div id="i5a" style="position:relative">{fr("before.jpg", "50% 52%", -2)}<div class="pill" id="i5ap" style="position:absolute;left:30px;top:30px;background:#fff;height:76px;font-size:34px">было</div></div>'
+     f'<div id="i5b" style="position:relative;margin-top:40px">{fr("after.jpg", "50% 30%", 2)}'
+     '<div class="pill" id="i5bp" style="position:absolute;left:30px;top:30px;height:76px;font-size:34px;color:#fff;background:linear-gradient(120deg,var(--teal),var(--teal-d))">стало</div></div></div>', 3, 20)
+bgdrift("i5", a, b)
+rise("#i5a", a, y=90, blur=14)
+pop("#i5ap", a + .25, ev="click")
+s_at = t("как", a)
+rise("#i5b", s_at, y=120, blur=14)
+EV.append((s_at, "soft"))
+pop("#i5bp", s_at + .25, ev="click5")
+
+# V1: «оживляю его в интерьере, шлю заказчику» — один кусок оживлённого видео, 6–8 с исходника (замедлено в 1.12 раза)
+a, b = V1
+HTML.append(f'<video id="v1bg" class="clip" src="{A}live_c.mp4" muted playsinline data-start="{a:.3f}" data-duration="{b - a:.3f}" data-track-index="4" '
+            f'style="position:absolute;left:-108px;top:-192px;width:1296px;height:2304px;object-fit:cover;filter:blur(40px) brightness(.8);z-index:18"></video>')
+HTML.append(f'<video id="v1" class="clip" src="{A}live_c.mp4" muted playsinline data-start="{a:.3f}" data-duration="{b - a:.3f}" data-track-index="5" '
+            f'style="position:absolute;left:0;top:420px;width:1080px;height:1080px;object-fit:cover;z-index:19"></video>')
+clip("v1vg", a, b, "ins2", '<div style="position:absolute;inset:0;box-shadow:inset 0 0 220px 50px rgba(0,0,0,.45)"></div>', 6, 20)
+JS.append(f'tl.from("#v1",{{scale:1.12,filter:"blur(18px)",duration:.35,ease:"power3.out"}},{a:.3f});')
+JS.append(f'tl.fromTo("#v1",{{scale:1}},{{scale:1.06,duration:{b - a - .35:.3f},ease:"sine.inOut",immediateRender:false}},{a + .35:.3f});')
+
+# I6: отправлено → «Аванс получен»
+a, b = I6
+clip("i6", a, b, "ins", BG + f'<div class="abs" id="i6v" style="right:70px;top:640px;display:flex;flex-direction:column;align-items:flex-end;gap:12px">'
+     f'<div class="msg out" style="padding:10px;background:linear-gradient(120deg,var(--teal),var(--teal-d))"><img src="{A}live_5.5.jpg" style="display:block;width:520px;height:520px;border-radius:38px;object-fit:cover"></div>'
+     '<div id="i6d" style="font-size:30px;color:var(--ink-3);margin-right:16px">Доставлено</div></div>'
+     f'<div class="abs" id="i6b" style="left:70px;right:70px;top:300px"><div class="ban">{app("wallet", 124)}<div><b>Аванс получен</b><span>Оплата за картину</span></div><em>сейчас</em></div></div>', 3, 20)
+bgdrift("i6", a, b)
+JS.append(f'tl.from("#i6v",{{opacity:0,x:260,y:120,scale:.8,filter:"blur(14px)",duration:.45,ease:"power3.out"}},{a:.3f});')
+EV.append((a, "msg"))
+JS.append(f'tl.from("#i6d",{{opacity:0,duration:.2}},{a + .45:.3f});')
+ban_at = t("аванс", a) - .1
+JS.append(f'tl.from("#i6b",{{opacity:0,y:-260,duration:.6,ease:"back.out(1.4)"}},{ban_at:.3f});')
+EV.append((ban_at, "money"))
+
+# B11: кнопка «Заказ мой»
+a, b = B11
+clip("b11", a, b, "ins2", f'<div class="col" style="top:1180px"><div class="btn4" id="b11b">{ic("check", 70, "#fff")}Заказ мой</div></div>', 6, 30)
+pop("#b11b", a, s=.55, dur=.4, ev="click5")
+JS.append(f'tl.to("#b11b",{{scale:.93,duration:.09,yoyo:true,repeat:1,ease:"power2.out"}},{t("мой", a):.3f});')
+EV.append((t("мой", a), "click5"))
+
+# I7: концовка «в описании»
+a, b = I7
+kick = '<span class="w">рассказала</span>'
+clip("i7", a, b, "ins", BG + f'<div class="col" style="top:880px"><div class="kick" id="i7k" style="color:var(--ink-2);font-size:56px">{kick}</div>'
+     '<div class="ttl" id="i7t" style="font-size:140px;margin-top:30px"><span class="w">в</span> <span class="w">описании</span></div>'
+     '<div id="i7c" style="margin-top:80px;width:260px;height:260px;border-radius:50%;background:linear-gradient(160deg,var(--teal),var(--teal-d));display:grid;place-items:center;box-shadow:0 30px 70px rgba(15,127,147,.35)">'
+     '<svg id="i7a" viewBox="0 0 24 24" style="width:130px;height:130px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round"><path d="M12 4v15M5.5 12.5L12 19l6.5-6.5"/></svg></div></div>', 3, 20)
+bgdrift("i7", a, b)
+for k, w in enumerate(["рассказала"]):
+    x = max(t(w, a), a)
+    JS.append(f'tl.from("#i7k .w:nth-child({k + 1})",{{opacity:0,y:30,duration:.32,ease:"power3.out"}},{x:.3f});')
+    EV.append((x + .07, "click"))
+for k, w in enumerate(["в", "описании"]):
+    x = t(w, t("рассказала", a))
+    JS.append(f'tl.from("#i7t .w:nth-child({k + 1})",{{opacity:0,y:70,filter:"blur(10px)",duration:.45,ease:"power3.out"}},{x:.3f});')
+    EV.append((x + .07, "click5"))
+c_at = t("описании", a) + .25
+pop("#i7c", c_at, s=.3, dur=.6, ev="bells")
+JS.append(f'tl.to("#i7a",{{y:22,duration:.45,ease:"sine.inOut",yoyo:true,repeat:3}},{c_at + .5:.3f});')
+
+# ────────── вспышки, затемнение под субтитрами ──────────
+clip("shade", 0, DUR, "shade", '<div class="dim"></div>', 1, 2)
+clip("flash", 0, DUR, "flash", "", 9, 90)
+JS.append('tl.set("#flash",{opacity:0},0);')
+for x in FLASH:
+    JS.append(f'tl.fromTo("#flash",{{opacity:.9}},{{opacity:0,duration:.26,ease:"power2.out",immediateRender:false}},{x - .02:.3f});')
+    EV.append((x, "camera"))
+EV += [(x, "bundle") for x in BUNDLES] + [(x, "long") for x in LONG] + [(x, "soft") for x in SOFT]
+
+CSS = S4CSS.replace("url(../", "url(") + """
+html, body { background:#000; }
+#root { background:#000; }
+.clip { position:absolute; inset:0; }
+#a-roll { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.shade .dim { height:820px; }
+.flash { background:#fff; pointer-events:none; }
+.cap .w, .kick .w, .ttl .w { display:inline-block; white-space:pre; }
+.halo { position:absolute; left:0; right:0; top:700px; height:520px; background:radial-gradient(60% 50% at 50% 50%, rgba(0,0,0,.45), transparent 75%); }
+.cap .col { left:90px; right:90px; }
+.glp { display:inline-block; margin:18px 0 8px; padding:0 46px 34px; border-radius:999px; background:linear-gradient(160deg,rgba(64,200,224,.55),rgba(15,127,147,.45));
+       backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px); box-shadow:inset 0 2px 0 rgba(255,255,255,.55), inset 0 0 0 2px rgba(255,255,255,.25), 0 20px 40px rgba(0,0,0,.3); }
+.cap .w.wp { background:none; color:#fff; }
+.cap .sub { line-height:.96; text-shadow:none; }
+.cap .key { line-height:.84; margin-top:-4px; text-shadow:none; }
+.cap .w { background:linear-gradient(180deg,#ffffff 0%,#ffffff 42%,#c4cacf 100%); -webkit-background-clip:text; background-clip:text; color:transparent;
+          padding:.1em .03em .16em; margin:-.1em -.03em -.16em; }
+.cap .col { filter:drop-shadow(0 3px 0 rgba(0,0,0,.38)) drop-shadow(0 10px 22px rgba(0,0,0,.5)); }
+.glw { position:absolute; left:-60%; top:-60%; width:220%; height:220%; border-radius:50%; pointer-events:none; }
+.hki, #ic4i { filter:drop-shadow(0 12px 24px rgba(0,0,0,.35)); }
+.typ i { width:22px; height:22px; border-radius:50%; background:#8e8e93; display:block; }
+"""
+html = f"""<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=1080,height=1920">
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>{CSS}</style></head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="{DUR:.3f}" data-width="1080" data-height="1920">
+<video id="a-roll" class="clip" src="{A}base_cc.mp4" playsinline data-start="0" data-duration="{DUR:.3f}" data-track-index="0" data-has-audio="true" style="z-index:0"></video>
+{chr(10).join(HTML)}
+</div>
+<script>
+const _cv = document.createElement("canvas").getContext("2d");
+document.querySelectorAll(".cap .key, .cap .sub").forEach(el => {{
+  const cs = getComputedStyle(el), fs = parseFloat(cs.fontSize), ls = parseFloat(cs.letterSpacing) || 0;
+  _cv.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+  let wmax = 0; el.querySelectorAll(".w").forEach(w => {{ const t = w.textContent; wmax = Math.max(wmax, _cv.measureText(t).width + ls * t.length); }});
+  if (wmax > 880) el.style.fontSize = (fs * 880 / wmax).toFixed(1) + "px";
+}});
+const tl = gsap.timeline({{ paused: true }});
+{chr(10).join(JS)}
+tl.set({{}}, {{}}, {DUR:.3f});
+window.__timelines = window.__timelines || {{}};
+window.__timelines["main"] = tl;
+</script>
+</body></html>"""
+(W / "hf/index.html").write_text(html)
+EV = sorted((round(x, 3), n) for x, n in EV)
+json.dump({"dur": DUR, "events": EV, "bundles": BUNDLES}, open(W / "events.json", "w"), ensure_ascii=False, indent=0)
+print("ok:", len(HTML), "клипов,", len(EV), "звуковых событий; вставки:",
+      {k: (round(v[0], 2), round(v[1], 2)) for k, v in dict(I1=I1, B2=B2, I2=I2, I3=I3, I4=I4, I5=I5, V1=V1, I6=I6, B11=B11, I7=I7).items()})

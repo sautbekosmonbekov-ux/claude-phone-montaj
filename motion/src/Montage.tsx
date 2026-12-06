@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig, Easing } from "remotion";
+import { AbsoluteFill, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig, Easing, delayRender, continueRender } from "remotion";
 import { Video, Audio } from "@remotion/media";
 import { loadFont } from "@remotion/fonts";
 
@@ -9,11 +9,32 @@ const FONTS = {
   oswald: "Oswald",
   script: "Bad Script",
   body: "Montserrat Bold",
+  inter: "Inter",
+  pixel: "Pixelify Sans",
+  // owner's fonts (motion/public/fonts/user, private copy only)
+  futura: "Futura Futuris Light",
+  neutral: "Neutral Face",
+  neutralBold: "Neutral Face Bold",
 };
 loadFont({ family: FONTS.montserrat, url: staticFile("fonts/Montserrat-BlackItalic.ttf") });
 loadFont({ family: FONTS.oswald, url: staticFile("fonts/Oswald.ttf") });
 loadFont({ family: FONTS.script, url: staticFile("fonts/BadScript-Regular.ttf") });
 loadFont({ family: FONTS.body, url: staticFile("fonts/Montserrat-Bold.ttf") });
+loadFont({ family: FONTS.inter, url: staticFile("fonts/Inter.ttf"), weight: "100 900" });
+loadFont({ family: FONTS.pixel, url: staticFile("fonts/PixelifySans.ttf"), weight: "400 700" });
+// owner's fonts live only in their private copy: load if the file is there, skip silently if not
+const loadOptionalFont = (family: string, file: string) => {
+  const h = delayRender(`optional font ${family}`);
+  fetch(staticFile(file))
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("missing"))))
+    .then((b) => new FontFace(family, b).load())
+    .then((f) => { document.fonts.add(f); })
+    .catch(() => undefined)
+    .finally(() => continueRender(h));
+};
+loadOptionalFont(FONTS.futura, "fonts/user/FuturaFuturisLightC.ttf");
+loadOptionalFont(FONTS.neutral, "fonts/user/NeutralFace.otf");
+loadOptionalFont(FONTS.neutralBold, "fonts/user/NeutralFace-Bold.otf");
 
 /* ---------- timeline format (written by Claude into work/timeline.json) ---------- */
 type Word = { w: string; s?: "big" | "mid" | "small"; accent?: boolean; script?: boolean };
@@ -24,13 +45,17 @@ type CursorEv = Base & { type: "cursor"; x0?: number; y0?: number; x1?: number; 
 type ZoomEv = Base & { type: "zoom"; scale?: number; x?: number; y?: number; sfx?: string | null };
 type TitleEv = Base & { type: "title"; text: string; sub?: string; sfx?: string | null };
 type SfxEv = Base & { type: "sfx"; file: string; volume?: number };
-export type Ev = TextEv | PillEv | CursorEv | ZoomEv | TitleEv | SfxEv;
+// library animation (rendered to motion/public/scenes/<src>.mp4 by `montaj.py scene`)
+type SceneEv = Base & { type: "scene"; src: string; mode?: "full" | "split" | "pip"; from?: number; faceY?: number; sfx?: string | null };
+export type Ev = TextEv | PillEv | CursorEv | ZoomEv | TitleEv | SfxEv | SceneEv;
 export type Timeline = {
   video: string; width: number; height: number; fps: number; duration: number;
   accent?: string; name?: string; events: Ev[]; sfxVolume?: number;
 };
 
-const DEFAULT_SFX: Record<string, string | null> = { text: "pop", pill: "click", cursor: "click", zoom: "whoosh", title: "rise", sfx: null };
+const DEFAULT_SFX: Record<string, string | null> = { text: "pop", pill: "click", cursor: "click", zoom: "whoosh", title: "rise", scene: "whoosh", sfx: null };
+// "pop" -> sfx/pop.wav (built-in), "pack/whoosh/short2.mp3" -> sfx/pack/whoosh/short2.mp3 (the user's pack)
+const sfxFile = (n: string) => (n.includes("/") ? `sfx/${n}` : `sfx/${n.replace(/\.wav$/, "")}.wav`);
 
 /* ---------- helpers ---------- */
 const useT = () => {
@@ -188,6 +213,47 @@ const Title: React.FC<{ ev: TitleEv; accent: string }> = ({ ev, accent }) => {
   );
 };
 
+/* ---------- library scene: full screen insert, split screen (scene on top, speaker below) or picture-in-picture ---------- */
+const sceneK = (sec: number, e: SceneEv) =>
+  interpolate(sec, [e.t, e.t + 0.4, e.t + e.d - 0.35, e.t + e.d], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.inOut(Easing.cubic) });
+
+const Scene: React.FC<{ ev: SceneEv }> = ({ ev }) => {
+  const { f, fps } = useT();
+  const { width, height } = useVideoConfig();
+  const unit = width / 1080;
+  const k = sceneK(ev.t + f / fps, ev);
+  const mode = ev.mode ?? "full";
+  const video = (
+    <Video src={staticFile(`scenes/${ev.src.replace(/\.mp4$/, "")}.mp4`)} muted trimBefore={Math.round((ev.from ?? 0) * fps)}
+      style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+  );
+  if (mode === "split") {
+    return (
+      <div style={{ position: "absolute", left: 0, top: 0, width, height: height / 2, overflow: "hidden", transform: `translateY(${(k - 1) * height * 0.5}px)`,
+        boxShadow: `0 ${8 * unit}px ${30 * unit}px rgba(0,0,0,.35)` }}>
+        {/* full-size scene, its middle half shows (scene content is centred) */}
+        <div style={{ position: "absolute", left: 0, top: -height / 4, width, height }}>{video}</div>
+      </div>
+    );
+  }
+  if (mode === "pip") {
+    const w = width * 0.46, h = w * 16 / 9;
+    return (
+      <div style={{ position: "absolute", left: width - w - 40 * unit, top: 170 * unit, width: w, height: h, borderRadius: 36 * unit, overflow: "hidden",
+        border: `${6 * unit}px solid #fff`, boxShadow: `0 ${20 * unit}px ${50 * unit}px rgba(0,0,0,.4)`, opacity: k,
+        transform: `scale(${0.85 + 0.15 * k}) rotate(${(1 - k) * 6}deg)` }}>{video}</div>
+    );
+  }
+  return <AbsoluteFill style={{ opacity: k, transform: `scale(${1.08 - 0.08 * k})` }}>{video}</AbsoluteFill>;
+};
+
+/* while a split scene is on, the speaker slides into the lower half (face from faceY to ~0.72 of the height) */
+const splitShift = (sec: number, events: Ev[]) => {
+  let y = 0;
+  for (const e of events) if (e.type === "scene" && e.mode === "split") y = Math.max(y, sceneK(sec, e) * (0.72 - (e.faceY ?? 0.3)));
+  return y;
+};
+
 /* ---------- zoom (punch-in) on the base video ---------- */
 const zoomAt = (sec: number, events: Ev[]) => {
   let s = 1, ox = 0.5, oy = 0.4;
@@ -204,10 +270,11 @@ export const Montage: React.FC<Timeline> = (tl) => {
   const accent = tl.accent ?? "#FFD21F";
   const name = tl.name ?? "@username";
   const z = zoomAt(sec, tl.events);
+  const shift = splitShift(sec, tl.events);
   const vol = tl.sfxVolume ?? 0.6;
   return (
     <AbsoluteFill style={{ background: "#000" }}>
-      <AbsoluteFill style={{ transform: `scale(${z.s})`, transformOrigin: `${z.ox * 100}% ${z.oy * 100}%` }}>
+      <AbsoluteFill style={{ transform: `translateY(${shift * 100}%) scale(${z.s})`, transformOrigin: `${z.ox * 100}% ${z.oy * 100}%` }}>
         <Video src={staticFile(tl.video)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
       </AbsoluteFill>
       {tl.events.map((e, i) => {
@@ -216,10 +283,11 @@ export const Montage: React.FC<Timeline> = (tl) => {
         const sfxName = e.type === "sfx" ? e.file : e.sfx === undefined ? DEFAULT_SFX[e.type] : e.sfx;
         const sfx = sfxName ? (
           <Sequence from={from} durationInFrames={Math.round(1.5 * fps)} layout="none">
-            <Audio src={staticFile(`sfx/${sfxName.replace(/\.wav$/, "")}.wav`)} volume={e.type === "sfx" ? e.volume ?? vol : vol} />
+            <Audio src={staticFile(sfxFile(sfxName))} volume={e.type === "sfx" ? e.volume ?? vol : vol} />
           </Sequence>
         ) : null;
         let node: React.ReactNode = null;
+        if (e.type === "scene") node = <Scene ev={e} />;
         if (e.type === "text") node = <KineticText ev={e} accent={accent} name={name} />;
         if (e.type === "pill") node = <Pill ev={e} accent={accent} />;
         if (e.type === "cursor") node = <Cursor ev={e} accent={accent} name={name} />;

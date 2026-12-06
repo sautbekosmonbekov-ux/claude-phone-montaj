@@ -1,0 +1,113 @@
+"""«Гастро». Дорожка звуковых эффектов по событиям графики (work/events.json из build_gfx.py) → work/sfx/sfx_final.wav.
+Правила (CLAUDE.md): AppleClick — каждое маленькое слово (до 5 на фразу, в момент, когда слово видно), AppleClick5 — большие слова;
+на 3 смысловых переходах связка «длинный вуш (пик на стыке) + тихий райзер (заканчивается на стыке)», ещё пара длинных вушей;
+тихие глухие свуши на смене вставок; одинаковое событие — одинаковый звук; дорожка пиком −20 дБ, связки на 4 дБ громче.
+Запуск: ~/Desktop/Монтаж_2026-11-05/work/.venv/bin/python work/sfx/build_sfx.py"""
+import json, pathlib, subprocess, wave
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parent
+W = ROOT.parent
+PACK = pathlib.Path.home() / "Desktop/Видео🎥/Монтаж пресеты и тд/ПакМонтажера/Звуки/SFX_MiniPack"
+SR = 48000
+EVJ = json.load(open(W / "events.json"))
+DUR, BUNDLES = EVJ["dur"], []
+PEAK_DB, BUNDLE_DB = -18, 3
+K_FIX = 0.11379807   # = 10^(−18/20)/пик дорожки v3 (2026-11-11)
+# AppleClick5 (просьба 2026-11-11: «надоедает»): не чаще раза в C5_GAP с, громкость по кругу C5_DB
+C5_GAP, C5_DB = .5, (-3, -6, -4, -6)
+K = "Click | Bells | Pops (Клики)/"
+WH = "Whoosh | Swoosh (Переходы)/"
+# тип: [(файл, дБ, выравнивание, макс. длина, срез верхов)]
+S = {
+    "click":  [(K + "AppleClick.MP3", 0, "start", None, None)],
+    "click5": [(K + "AppleClick5.MP3", 0, "start", None, None)],
+    "pop":    [(K + "Pop4.mp3", -3, "start", None, None)],
+    "popq":   [(K + "Pop5.mp3", -9, "start", None, None)],
+    "msg":    [(K + "snapchat-message.mp3", -2, "start", 1.2, None)],     # сообщения в переписке (выбор пользователя)
+    "keys":   [("Keyboard (Клавиатура)/Keyboard2.mp3", -4, "start", .75, None)],
+    "money":  [("Money (Деньги)/Money2.mp3", -1, "start", 1.6, None)],    # аванс (выбор пользователя)
+    "bells":  [(K + "Bells2.mp3", -3, "start", None, None)],             # призыв «в описании» (выбор пользователя)
+    "camera": [("Camera (Камера)/Camera4.mp3", -8, "peak", None, None)],
+    "soft":   [(WH + "Normal5.mp3", -11, "peak", None, 3500)],
+    "zoom":   [(WH + "Short2.mp3", -12, "peak", None, 5000)],
+    "long":   [(WH + "Long7.wav", -5, "peak", None, None)],
+    "pix":    [("../SFX_BigPack/Other (Остальное - Всё подряд)/Game Menu Select Sound Effect.mp3", -7, "start", .45, None)],   # пиксельная иконка
+    "wrong":  [("Other | Остальное/Wrong Answer.mp3", -12, "start", .6, None)],                                             # «паразиты» зачёркнуты
+    "step":   [(K + "UI_click1.mp3", -14, "start", None, None)],                                                            # шаги коровы
+    "bundle": [(WH + "Long8.wav", -3, "peak", None, None), ("Riser (Разгон)/Riser5.mp3", -14, "end", 2.4, None)],
+}
+
+
+def load(rel):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(PACK / rel), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, "<f4").reshape(-1, 2).copy()
+
+
+cache = {}
+
+
+def prep(spec):
+    rel, db, align, maxlen, lowpass = spec
+    if rel in cache:
+        return cache[rel]
+    y = load(rel)
+    if lowpass:
+        X = np.fft.rfft(y, axis=0); f = np.fft.rfftfreq(len(y), 1 / SR)
+        y = np.fft.irfft(X / (1 + (f / lowpass) ** 4)[:, None], len(y), axis=0).astype("f4")
+    if maxlen and align == "end":
+        y = y[-int(maxlen * SR):]
+        n = int(1.0 * SR); y[:n] *= np.linspace(0, 1, n)[:, None]
+    elif maxlen:
+        y = y[: int(maxlen * SR)]
+        n = min(len(y), int(.25 * SR)); y[-n:] *= np.linspace(1, 0, n)[:, None]
+    y /= max(1e-6, np.abs(y).max())
+    if align == "start":                       # срезаем тишину в начале файла, чтобы звук попадал точно в событие
+        on = int(np.argmax(np.abs(y).max(1) > .03))
+        y = y[max(0, on - int(.003 * SR)):]
+    env = np.convolve(np.abs(y).mean(1), np.ones(480) / 480, "same")
+    cache[rel] = (y * 10 ** (db / 20), int(np.argmax(env)))
+    return cache[rel]
+
+
+# клики слов не должны складываться: если два клика ближе 0.09 с, второй сдвигаем
+ev, last = [], -1.0
+for x, name in sorted(EVJ["events"]):
+    if name in ("click", "click5"):
+        if x - last < .09:
+            x = last + .1
+        last = x
+    ev.append((x, name))
+# AppleClick5 реже: если с прошлого прошло меньше C5_GAP с — слово появляется без звука; громкость чередуется
+ev2, last5, i5 = [], -9.0, 0
+for x, name in ev:
+    g = 0
+    if name == "click5":
+        if x - last5 < C5_GAP:
+            continue
+        last5, g, i5 = x, C5_DB[i5 % len(C5_DB)], i5 + 1
+    ev2.append((x, name, g))
+ev = ev2
+EVJ["events"] = ev
+n = int(DUR * SR)
+buf = np.zeros((n + SR * 4, 2), "f4")
+bun = np.zeros_like(buf)
+for x, name, g in EVJ["events"]:
+    for spec in S[name]:
+        y, pk = prep(spec)
+        align = spec[2]
+        i = int(x * SR) - (pk if align == "peak" else len(y) if align == "end" else 0)
+        if i < 0:
+            y, i = y[-i:], 0
+        (bun if name == "bundle" else buf)[i:i + len(y)] += y * 10 ** (g / 20)
+k = K_FIX   # усиление закреплено по v3: тише AppleClick5 — остальные звуки не поднимаются
+out = (buf[:n] + bun[:n] * 10 ** (BUNDLE_DB / 20)) * k
+out[-int(.3 * SR):] *= np.linspace(1, 0, int(.3 * SR))[:, None]
+with wave.open(str(ROOT / "sfx_final.wav"), "wb") as w:
+    w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
+    w.writeframes((np.clip(out, -1, 1) * 32767).astype("<i2").tobytes())
+cnt = {}
+for _, nm, _g in EVJ["events"]:
+    cnt[nm] = cnt.get(nm, 0) + 1
+print("событий:", len(EVJ["events"]), cnt, "| пик связок, дБ:", round(20 * np.log10(np.abs(out).max()), 1))

@@ -1,0 +1,87 @@
+"""Черновик: под дорожку Reels1.mp3 — дубли по губам (sync.json) + B-roll в местах, где видео не снято.
+Куски рендерятся по одному (work/seg/NN.mp4, 1080×1920, 30 к/с) и склеиваются; звук — только дорожка.
+Запуск: work/.venv/bin/python work/assemble.py → work/draft.mp4 + work/timeline.json"""
+import json, os, pathlib, subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WORK = ROOT / "work"
+VO = WORK / "vo_cut.wav"                 # дорожка с вырезанной паузой перед «И это сделано не случайно»
+FV = json.load(open(WORK / "film_variants.json"))
+VAR = FV[os.environ.get("FILM_VAR", "A")]
+CUT_T, CUT_D = FV["cut"]
+m = lambda t: t if t <= CUT_T else max(CUT_T, t - CUT_D)   # время Reels1 → время ролика после вырезки
+VO_LEN = m(41.46)
+SRC = {n: ROOT / "Raw" / f"{n}.MOV" for n in ["IMG_7285", "IMG_7290", "IMG_7297"]}
+BR = lambda n: ROOT / "Broll" / f"{n}.mp4"
+
+# B-roll: (начало и конец по дорожке, файл, откуда в файле) — кадры фильмов взяты с начала плана (поиск склеек)
+BROLL = [
+    (5.95, 10.40, None, 0.0, "тёмный титул «Заметки монтажёра, часть 2, правило трёх секунд» (графика)"),
+    # фильм 1: три плана по варианту (film_variants.json), таймер в графике считает длину каждого
+    *[(a, b, BR("НарезкиФильмов1"), s, "фильм 1, план") for a, b, s in zip([10.40, *VAR["cuts"]], [*VAR["cuts"], 19.51], VAR["shots"])],
+    (19.51, 22.62, None, 0.0, "«ведь при такой частоте зритель не успевает заскучать» — попкорн (графика)"),
+    (22.62, 23.95, BR("НарезкиФильмов2"), 0.9, "и остаётся погружённым — крупно лицо"),
+    (23.95, 24.70, BR("НарезкиФильмов2"), 5.36, "в историю — светящаяся сфера"),
+    (27.45, 35.60, None, 0.0, "экран пополам, кадры/ракурсы, три карточки планов (графика)"),
+]
+
+pieces = []  # (по дорожке a, b, файл, в файле s, e, тип)
+for ph in json.load(open(WORK / "sync.json")):
+    for x0, x1, y0, y1 in ph["pieces"]:
+        pieces.append((x0, x1, SRC[ph["src"]], y0, y1, "sync", ph["phrase"]))
+for a, b, f, s, note in BROLL:
+    pieces.append((a, b, f, s, s + (b - a), "broll", note))
+pieces.sort(key=lambda p: p[0])
+# вырезка паузы: всё сдвигается по m(); планы фильма и B-roll просто короче, синхрон-дубли держат свою карту времени
+pieces = [(m(a), m(b), f, s, (s + m(b) - m(a)) if k == "broll" else e, k, n) for a, b, f, s, e, k, n in pieces]
+
+# стыки ровно встык: каждый кусок заканчивается там, где начинается следующий
+for i in range(len(pieces) - 1):
+    a, b, *rest = pieces[i]
+    assert abs(b - pieces[i + 1][0]) < .02, (pieces[i], pieces[i + 1])
+assert pieces[0][0] == 0 and abs(pieces[-1][1] - VO_LEN) < .02
+
+seg = WORK / "seg"; seg.mkdir(exist_ok=True)
+lst = []
+for i, (a, b, f, s, e, kind, note) in enumerate(pieces):
+    out = seg / f"{i:02d}.mp4"
+    k = (b - a) / (e - s)                              # растяжение куска под длительность по дорожке
+    vf = (f"setpts=(PTS-STARTPTS)*{k:.5f},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+          f"fps=30,setsar=1")
+    frames = str(round(b * 30) - round(a * 30))        # целое число кадров от общего счётчика: иначе округление копится (к 35 с — 0.1 с)
+    inp = (["-f", "lavfi", "-i", f"color=c=0x0E0F0B:s=1080x1920:r=30:d={b - a + .3:.3f}"] if f is None   # место под графику
+           else ["-ss", f"{s:.3f}", "-t", f"{(e - s) + .3:.3f}", "-i", str(f)])
+    if f is not None and "Broll" in str(f):
+        # кадры фильмов и кинозала — как B-roll прошлого ролика (templates/prep_broll.sh):
+        # хроматическое размытие по краям через эллиптическую маску + небольшая виньетка
+        fc = (f"[0:v]{vf},split[base][fx];[fx]rgbashift=rh=-18:bh=18:rv=-6:bv=6,gblur=sigma=7[ab];"
+              f"[1:v]format=gray,scale=1080:1920[m];[ab][m]alphamerge[abm];"
+              f"[base][abm]overlay=shortest=1,vignette=angle=PI/4.2,format=yuv420p[v]")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *inp, "-loop", "1", "-i", str(WORK / "templates/edge_mask.png"), "-an",
+                        "-filter_complex", fc, "-map", "[v]", "-frames:v", frames, "-c:v", "libx264", "-crf", "16", "-preset", "fast",
+                        str(out)], check=True, stdin=subprocess.DEVNULL)
+    else:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *inp, "-an", "-vf", vf, "-frames:v", frames,
+                        "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", str(out)],
+                       check=True, stdin=subprocess.DEVNULL)
+    lst.append(f"file '{out}'")
+(seg / "list.txt").write_text("\n".join(lst))
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(seg / "list.txt"), "-i", str(VO),
+                "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-crf", "17", "-preset", "fast", "-c:a", "aac", "-b:a", "192k",
+                "-t", str(VO_LEN), str(WORK / "draft.mp4")], check=True, stdin=subprocess.DEVNULL)
+json.dump([dict(a=a, b=b, src=pathlib.Path(f).name if f else "графика", s=round(s, 3), e=round(e, 3), kind=kind, note=note)
+           for a, b, f, s, e, kind, note in pieces], open(WORK / "timeline.json", "w"), ensure_ascii=False, indent=1)
+# клип за рулём для экрана пополам: те же приёмы растяжения по словам, цельным файлом
+ex = json.load(open(WORK / "sync_extra.json"))
+parts = []
+for i, (x0, x1, y0, y1) in enumerate(ex["pieces"]):
+    k = (x1 - x0) / (y1 - y0)
+    out = seg / f"ex{i}.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{y0:.3f}", "-t", f"{y1 - y0 + .3:.3f}", "-i", str(SRC[ex["src"]]), "-an", "-vf",
+                    f"setpts=(PTS-STARTPTS)*{k:.5f},scale=1080:1920,fps=30,trim=duration={x1 - x0:.4f},setsar=1",
+                    "-c:v", "libx264", "-crf", "17", "-preset", "fast", "-pix_fmt", "yuv420p", str(out)], check=True, stdin=subprocess.DEVNULL)
+    parts.append(f"file '{out}'")
+(seg / "ex.txt").write_text("\n".join(parts))
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(seg / "ex.txt"), "-c", "copy", str(WORK / "hf/assets/drive_split.mp4")],
+               check=True, stdin=subprocess.DEVNULL)
+print(len(pieces), "кусков → work/draft.mp4")

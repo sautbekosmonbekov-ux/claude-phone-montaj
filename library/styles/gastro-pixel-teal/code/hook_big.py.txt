@@ -1,0 +1,186 @@
+"""Хук D/E/F по референсу пользователя (2026-11-11): крупные слова высоким узким шрифтом.
+«никогда» на всю ширину за спиной спикера (голова перекрывает середину), «не / ешьте» столбиком слева спереди,
+плашка «фермерские продукты» на груди, пиксельная морковка с первого кадра плавно поднимается снизу (по пиксельной сетке).
+D — Druk Cyr Super, заглавные, бирюзовая плашка, проявление из-под маски;
+E — Druk Cyr Heavy, строчные, золотая плашка, буквы выпрыгивают по одной;
+F — Neutral Face Bold (у шрифта только заглавные), белая плашка, пиксельное появление ступеньками.
+Размеры слов считаются по метрикам шрифта (fontTools), чтобы каждое слово ровно заполняло свою колонку."""
+import pathlib, shutil
+from fontTools.ttLib import TTFont
+from fontTools.pens.boundsPen import BoundsPen
+
+FONTS = pathlib.Path.home() / "Library/Fonts"
+VAR = {
+    "D": dict(file="DrukCyr-Super.ttf", case="upper", plate="teal", anim="mask"),
+    "E": dict(file="DrukCyr-Heavy.ttf", case="lower", plate="gold", anim="letters"),
+    "F": dict(file="NeutralFace-Bold.otf", case="upper", plate="white", anim="pixel"),
+}
+PLATE = {
+    "teal": ("linear-gradient(135deg,#1cc6b3 0%,#0b7f7a 100%)", "#ffffff"),
+    "gold": ("linear-gradient(135deg,#ffe36e 0%,#f5b800 100%)", "#1d1d1f"),
+    "white": ("#ffffff", "#0b7f7a"),
+}
+
+
+class Font:
+    def __init__(self, path):
+        f = TTFont(path)
+        self.upm = f["head"].unitsPerEm
+        self.cmap, self.gs, self.hmtx = f.getBestCmap(), f.getGlyphSet(), f["hmtx"]
+        self.asc, self.desc = f["hhea"].ascent, -f["hhea"].descent
+
+    def ink(self, text):
+        """(x0, x1, y0, y1) рисунка строки в единицах шрифта, без кернинга (в CSS font-kerning:none)."""
+        x, x0, x1, y0, y1 = 0, 1e9, -1e9, 1e9, -1e9
+        for ch in text:
+            g = self.cmap[ord(ch)]
+            bp = BoundsPen(self.gs)
+            self.gs[g].draw(bp)
+            if bp.bounds:
+                a, b, c, d = bp.bounds
+                x0, x1, y0, y1 = min(x0, x + a), max(x1, x + c), min(y0, b), max(y1, d)
+            x += self.hmtx[g][0]
+        return x0, x1, y0, y1
+
+
+def word(fn, text, F, L, T, pad=14):
+    """Слово, рисунок которого начинается в (L, T). Обёртка .hw = рамка рисунка + pad (для маски), внутри — текст."""
+    x0, x1, y0, y1 = fn.ink(text)
+    k = F / fn.upm
+    base = (F - (fn.asc + fn.desc) * k) / 2 + fn.asc * k          # базовая линия от верха строки (line-height:1)
+    w, h = (x1 - x0) * k, (y1 - y0) * k
+    tl, tt = pad - x0 * k, pad - (base - y1 * k)                    # где поставить строку внутри обёртки
+    box = dict(L=L - pad, T=T - pad, W=w + 2 * pad, H=h + 2 * pad, w=w, h=h)
+    return box, tl, tt
+
+
+def size_for(fn, text, width=None, height=None):
+    x0, x1, y0, y1 = fn.ink(text)
+    c = [width * fn.upm / (x1 - x0)] if width else []
+    if height:
+        c.append(height * fn.upm / (y1 - y0))
+    return min(c)
+
+
+def build(g, H_END):
+    v = VAR[g["HOOK"]]
+    clip, JS, EV, HTML, spr, run, t, A, hop = (g[k] for k in ("clip", "JS", "EV", "HTML", "spr", "run", "t", "A", "hop"))
+    W = g["W"]
+    (W / "hf/assets/fonts").mkdir(parents=True, exist_ok=True)
+    shutil.copy(FONTS / v["file"], W / "hf/assets/fonts" / v["file"])
+    fn = Font(FONTS / v["file"])
+    cs = (lambda s: s.upper()) if v["case"] == "upper" else (lambda s: s.lower())
+    letters = v["anim"] == "letters" or v["anim"] == "pixel"
+
+    def html_word(id_, text, F, box, tl, tt, color="#fff"):
+        inner = "".join(f'<span class="hl">{c}</span>' for c in text) if letters else text
+        return (f'<div class="hw" id="{id_}" style="left:{box["L"]:.1f}px;top:{box["T"]:.1f}px;width:{box["W"]:.1f}px;height:{box["H"]:.1f}px">'
+                f'<div class="hwt" style="left:{tl:.1f}px;top:{tt:.1f}px;font-size:{F:.1f}px;color:{color}">{inner}</div></div>')
+
+    # ── раскладка (координаты рисунка букв) ──
+    LEFT, COL, GAP = 66, 350, 22
+    w0, w1, w2 = cs("никогда"), cs("не"), cs("ешьте")
+    F0 = size_for(fn, w0, width=940, height=300)
+    x0, x1, y0, y1 = fn.ink(w0)
+    ink_w0 = (x1 - x0) * F0 / fn.upm
+    h0 = (y1 - y0) * F0 / fn.upm
+    b0, tl0, tt0 = word(fn, w0, F0, 540 - ink_w0 / 2, max(215, 525 - h0))   # низ слова на ~110 px ниже макушки — голова перекрывает середину
+    F1 = size_for(fn, w1, width=COL, height=200)
+    b1, tl1, tt1 = word(fn, w1, F1, LEFT, b0["T"] + 14 + b0["h"] + GAP)
+    F2 = size_for(fn, w2, width=COL + 40, height=200)   # «ешьте» может чуть зайти на щёку — оно спереди
+    b2, tl2, tt2 = word(fn, w2, F2, LEFT, b1["T"] + 14 + b1["h"] + GAP)
+    col_bottom = b2["T"] + 14 + b2["h"]
+
+    # плашка: две строки одного кегля, ширина по длинной строке
+    p1, p2 = cs("фермерские"), cs("продукты")
+    FP = size_for(fn, p1, width=600, height=130)
+    PX_, PY_, LG = 46, 30, 20
+    q1, tq1, uq1 = word(fn, p1, FP, 0, 0, pad=0)
+    q2, tq2, uq2 = word(fn, p2, FP, 0, 0, pad=0)
+    pw, ph = max(q1["w"], q2["w"]) + 2 * PX_, q1["h"] + q2["h"] + LG + 2 * PY_
+    PT = 1088
+    bg, fg = PLATE[v["plate"]]
+
+    def plate_line(id_, text, q, tl, tt, top):
+        b = dict(L=(pw - q["w"]) / 2 - 10, T=top - 10, W=q["w"] + 20, H=q["h"] + 20)
+        return html_word(id_, text, FP, b, tl + 10, tt + 10, fg)
+
+    plate = (f'<div class="hplate" id="hpl" style="left:{540 - pw / 2:.1f}px;top:{PT}px;width:{pw:.1f}px;height:{ph:.1f}px;background:{bg}">'
+             + plate_line("hp1", p1, q1, tq1, uq1, PY_) + plate_line("hp2", p2, q2, tq2, uq2, PY_ + q1["h"] + LG) + '</div>')
+    print(f"хук {g['HOOK']}: никогда {F0:.0f}px ({b0['h']:.0f} выс.), не {F1:.0f}px, ешьте {F2:.0f}px, низ столбика {col_bottom:.0f}, "
+          f"плашка {pw:.0f}×{ph:.0f} до {PT + ph:.0f}")
+
+    # ── клипы ──
+    HTML.append(f'<video id="cut" class="clip" src="{A}cutout.mov" muted playsinline data-start="0" data-duration="6.167" data-track-index="1" style="z-index:3"></video>')
+    clip("bt", 0, H_END + .1, "hkbig", html_word("hb0", w0, F0, b0, tl0, tt0), 2, 2)
+    clip("hk", 0, H_END + .1, "hkbig", html_word("hb1", w1, F1, b1, tl1, tt1) + html_word("hb2", w2, F2, b2, tl2, tt2) + plate, 7, 40)
+    S, CB = 9, 1728
+    clip("hkcc", 0, H_END + .1, "sic", spr("hkc", "carrot", S, 540, CB), 8, 45)
+    run("hkc", "carrot", S, 0, H_END + .1)
+
+    # морковка: плавный подъём снизу с первого кадра, положение по пиксельной сетке (шаг S)
+    RISE, Y0 = 1.05, 640
+    for k in range(int(RISE * 30) + 1):
+        p = k / (RISE * 30)
+        e = 1 - (1 - p) ** 3
+        JS.append(f'tl.set("#hkc",{{y:{round(Y0 * (1 - e) / S) * S}}},{k / 30:.3f});')
+    EV += [(0.0, "soft"), (RISE - .05, "pix")]
+    hop("#hkc", S, RISE + .25, H_END - .35, period=.55)
+    # уход: морковка вниз по сетке, слова гаснут
+    X = H_END - .24
+    for k in range(8):
+        e = (k / 7) ** 2
+        JS.append(f'tl.set("#hkc",{{y:{round(700 * e / S) * S}}},{X + k / 30:.3f});')
+
+    ws = [("#hb0", 0.0), ("#hb1", t("не")), ("#hb2", t("ешьте"))]
+    tf, tp = t("фермерские"), t("продукты.")
+    if v["anim"] == "mask":            # D: слово выезжает из-под маски снизу, плашка раскрывается слева направо
+        for sel, x in ws:
+            JS.append(f'tl.fromTo("{sel} .hwt",{{yPercent:105}},{{yPercent:0,duration:.34,ease:"power4.out"}},{x:.3f});')
+            EV.append((x + .02, "click5"))
+        JS.append(f'tl.fromTo("#hpl",{{clipPath:"inset(0% 100% 0% 0% round 30px)"}},{{clipPath:"inset(0% 0% 0% 0% round 30px)",duration:.32,ease:"power3.inOut"}},{tf - .04:.3f});')
+        JS.append(f'tl.fromTo("#hp1 .hwt",{{yPercent:105}},{{yPercent:0,duration:.3,ease:"power4.out"}},{tf + .08:.3f});')
+        JS.append(f'tl.fromTo("#hp2 .hwt",{{yPercent:105}},{{yPercent:0,duration:.3,ease:"power4.out"}},{tp:.3f});')
+        EV += [(tf, "pop"), (tp + .02, "click5")]
+        for sel, _ in ws:
+            JS.append(f'tl.fromTo("{sel} .hwt",{{yPercent:0}},{{yPercent:-105,duration:.22,ease:"power3.in",immediateRender:false}},{X:.3f});')
+        JS.append(f'tl.fromTo("#hpl",{{clipPath:"inset(0% 0% 0% 0% round 30px)"}},{{clipPath:"inset(0% 0% 0% 100% round 30px)",duration:.22,ease:"power3.in",immediateRender:false}},{X:.3f});')
+    elif v["anim"] == "letters":       # E: буквы выпрыгивают по одной от базовой линии, плашка пружинит
+        for sel, x in ws:
+            JS.append(f'tl.fromTo("{sel} .hl",{{scaleY:0,y:40,opacity:0}},{{scaleY:1,y:0,opacity:1,duration:.32,ease:"back.out(2.2)",stagger:.04}},{x:.3f});')
+            EV.append((x + .02, "click5"))
+        JS.append(f'tl.fromTo("#hpl",{{scale:.4,opacity:0,rotation:-4}},{{scale:1,opacity:1,rotation:0,duration:.42,ease:"back.out(2)"}},{tf - .04:.3f});')
+        JS.append(f'tl.fromTo("#hp1 .hl",{{scaleY:0,opacity:0}},{{scaleY:1,opacity:1,duration:.24,ease:"back.out(2.4)",stagger:.025}},{tf + .06:.3f});')
+        JS.append(f'tl.fromTo("#hp2 .hl",{{scaleY:0,opacity:0}},{{scaleY:1,opacity:1,duration:.24,ease:"back.out(2.4)",stagger:.025}},{tp:.3f});')
+        EV += [(tf, "pop"), (tp + .02, "click5")]
+        for sel, _ in ws:
+            JS.append(f'tl.fromTo("{sel}",{{opacity:1,y:0}},{{opacity:0,y:-30,duration:.2,ease:"power2.in",immediateRender:false}},{X:.3f});')
+        JS.append(f'tl.fromTo("#hpl",{{scale:1,opacity:1}},{{scale:.85,opacity:0,duration:.2,ease:"power2.in",immediateRender:false}},{X:.3f});')
+    else:                              # F: пиксельно — буквы и плашка появляются ступеньками по кадрам
+        def steps(sel, at, seq=(.3, .65, 1.12, 1.0)):
+            JS.append(f'tl.set("{sel}",{{scale:0}},0);')
+            for j, sc in enumerate(seq):
+                JS.append(f'tl.set("{sel}",{{scale:{sc}}},{at + j / 30:.3f});')
+        for sel, x in ws:
+            n = len(w0 if sel == "#hb0" else w1 if sel == "#hb1" else w2)
+            for c in range(n):
+                steps(f"{sel} .hl:nth-child({c + 1})", x + c * .045)
+            EV.append((x, "pix" if sel == "#hb0" else "click5"))
+        steps("#hpl", tf - .04, (.25, .55, .85, 1.08, 1.0))
+        JS.append('tl.set("#hp1 .hl, #hp2 .hl",{opacity:0},0);')
+        for sel, x in (("#hp1", tf + .06), ("#hp2", tp)):
+            n = len(p1 if sel == "#hp1" else p2)
+            for c in range(n):
+                JS.append(f'tl.set("{sel} .hl:nth-child({c + 1})",{{opacity:1}},{x + c * .025:.3f});')
+        EV += [(tf - .04, "pix"), (tf + .06, "keys"), (tp, "keys")]
+        for k, op in enumerate((.66, .33, 0)):
+            JS.append(f'tl.set("#hb0, #hb1, #hb2, #hpl",{{opacity:{op}}},{X + .06 + k * .05:.3f});')
+        JS.append('tl.set("#hb0, #hb1, #hb2, #hpl",{opacity:1},0);')
+
+    ff = pathlib.Path(v["file"])
+    return (f'@font-face {{ font-family:"HookFont"; src:url("assets/fonts/{ff.name}"); font-display:block; }}\n'
+            '.hkbig .hw { position:absolute; overflow:OVF; }\n'
+            '.hkbig .hwt { position:absolute; white-space:nowrap; font-family:"HookFont"; font-weight:normal; line-height:1; font-kerning:none; letter-spacing:0; }\n'
+            '.hkbig .hl { display:inline-block; transform-origin:50% 100%; }\n'
+            '#bt .hwt, #hb1 .hwt, #hb2 .hwt { filter:drop-shadow(0 8px 22px rgba(0,0,0,.38)); }\n'
+            '.hkbig .hplate { position:absolute; border-radius:30px; box-shadow:0 18px 44px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.4); transform-origin:50% 50%; }\n').replace("OVF", "hidden" if v["anim"] == "mask" else "visible")

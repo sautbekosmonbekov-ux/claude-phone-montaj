@@ -1,0 +1,16 @@
+#!/bin/zsh
+# Обработка B-roll для вставок: вертикаль 1080x1920, хроматическое размытие по краям кадра и виньетка.
+# Запуск: ./prep_broll.sh вход.mp4 выход.mp4 [начало] [длительность]
+set -e
+src=$1; dst=$2; ss=${3:-0}; t=${4:-5}
+# маска края: 0 в центре кадра, плавно растёт к краям (эллипс)
+mask=$(dirname $0)/hf/assets/edge_mask.png
+[ -f $mask ] || ffmpeg -v error -y -f lavfi -i "color=black:s=1080x1920,format=gray" -vf \
+  "geq=lum='255*min(1,max(0,(hypot((X-540)/540,(Y-960)/960)-0.55)/0.45))'" -frames:v 1 $mask
+ffmpeg -v error -y -ss $ss -t $t -i $src -loop 1 -i $mask -filter_complex "
+  [0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,split[base][fx];
+  [fx]rgbashift=rh=-18:bh=18:rv=-6:bv=6,gblur=sigma=7[ab];
+  [1:v]format=gray,scale=1080:1920[m];
+  [ab][m]alphamerge[abm];
+  [base][abm]overlay=shortest=1,vignette=angle=PI/4.2,format=yuv420p[v]" \
+  -map "[v]" -an -c:v libx264 -crf 19 -t $t $dst

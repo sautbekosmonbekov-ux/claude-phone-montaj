@@ -48,7 +48,13 @@ Use SIMPLE mode (`render`) only if the user asks for "жөн гана субти
    - `pill` — small white badge (`text`, `x`, `y`). `cursor` — cursor with the user's @name moving from (x0,y0) to (x1,y1) and clicking.
    - `zoom` — punch-in on the video (`scale` 1.08–1.2, optional `x`,`y` focus). `title` — full-screen card over blurred video (`text`, `sub`).
    - `sfx` — extra sound: `pop`, `click`, `whoosh`, `ding`, `type`, `rise`. Each event already gets a default sound
-     (text→pop, pill→click, cursor→click, zoom→whoosh, title→rise); set `"sfx": null` to mute one or `"sfx": "ding"` to change it.
+     (text→pop, pill→click, cursor→click, zoom→whoosh, title→rise, scene→whoosh); set `"sfx": null` to mute one or `"sfx": "ding"` to change it.
+     **Only if `motion/public/sfx/pack/` exists** (the owner's private copy): 189 more sounds, `"sfx": "pack/whoosh/short2.mp3"` —
+     list with durations in `motion/public/sfx/pack/INDEX.md`. In the public template it is absent: use only the 6 built-in sounds.
+   - `scene` — one of the 32 library animations (see «Animation library» below): `{"type":"scene","src":"23","t":4,"d":3,"mode":"split"}`.
+     `mode`: `full` (full-screen insert, the speaker is hidden), `split` (animation in the top half, the speaker slides into the
+     lower half — set `faceY` = face height in the original, e.g. 0.3), `pip` (small rounded card top-right). `from` = start
+     second inside the animation. Keep `d` ≤ the scene length (catalog `dur`). Render it first with `montaj.py scene` (below).
    Style rules (this is what makes it look professional):
    - Hook in the first 0–3 s: a `text` with a big accent word + `box`, plus a `zoom`.
    - Not subtitles: only **2–4 key words** of a sentence, not every word. One `text` event every ~3–6 s, `d` 2–3 s.
@@ -68,6 +74,23 @@ Use SIMPLE mode (`render`) only if the user asks for "жөн гана субти
 6. Check 3–4 frames: `ffmpeg -ss <t> -i output/<name>.mp4 -frames:v 1 work/check_<t>.jpg` and look at them
    (text readable, not on the face, nothing cut off). Fix `timeline.json` and re-run step 5 if needed.
 
+## Animation library (32 Apple-style scenes, 1080x1920)
+- `library/catalog.jpg` — numbered picture of all 32 (send its raw link to the user when they ask «кандай анимациялар бар?»).
+  `library/catalog.json` / `library/INDEX.md` — title, length, what it shows, what can be changed. `library/NN-*/spec.md` — details.
+- The user picks by number («23-анимацияны 5-секундага кой») or you suggest 1–3 that fit the words (stats → 09/28/29/30,
+  reviews → 23, messages → 04/25/31, subscribe/CTA → 08/12/22/32, calendar/date → 21, tasks → 19, money → 27).
+- `python scripts/montaj.py scene --id 23` copies it to `work/scenes/23-…/index.html`: replace the sample Russian texts
+  (names, numbers, «your.brand») with the user's words in **Kyrgyz** (or their language), keep the HTML structure and timings.
+  Then `python scripts/montaj.py scene --id 23 --render` → `motion/public/scenes/23.mp4` (≈1 min per scene). Check one frame.
+- `library/styles/` — 3 whole-video styles (read their README before using one when the user names a style).
+- Max ~3 scenes per minute of video; leave the hook (0–3 s) on the speaker's face.
+
+## Fonts
+`text` events take `"font"`: `montserrat` (default), `oswald`, `body`, `script`, `inter`, `pixel` (pixel/retro).
+**Only if `motion/public/fonts/user/` holds them** (the owner's private copy): `futura`, `neutral`, `neutralBold` — the owner
+allowed them; use when they ask for «менин шрифтим» or a clean premium look. If the files are missing these names fall back to a
+plain font, so never use them in the public template. Check Kyrgyz letters ң ү ө look right in a frame before delivering.
+
 ## Steps — SIMPLE mode
 `prepare` → fix `work/lines.json` → `python scripts/montaj.py render --name <name>` (`--style yellow|blue|white`, `--pos 0.72`, `--no-cut`).
 
@@ -80,7 +103,8 @@ Give the direct link `https://github.com/<owner>/<repo>/raw/<branch>/output/<nam
 ## House rules
 - Start on the first spoken word; long pauses are cut automatically.
 - No music, no colour filters unless asked. Keep original quality and 9:16 size.
-- Fonts in `motion/public/fonts` and sounds in `motion/public/sfx` are free to use. If the user adds their own fonts/sounds
-  to those folders, use them only if they say so.
+- Fonts in `motion/public/fonts`, sounds in `motion/public/sfx` and the 32 library scenes are allowed (`fonts/user/` and
+  `sfx/pack/` only in the owner's private copy, see above). New fonts/sounds a user adds: use them only if they say so, and
+  never commit paid fonts or sounds to a **public** repository.
 - Commands are limited to ~10 minutes; for videos longer than ~90 s use `--concurrency 4` and warn it takes longer.
 - Never delete the user's videos without asking.

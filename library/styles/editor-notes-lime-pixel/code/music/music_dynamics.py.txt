@@ -1,0 +1,58 @@
+"""Динамика музыки: громче на вставках и фильмах, тише с эхо-хвостом на важных фразах.
+Времена — по Reels1, сдвиг на вырезанную паузу применяется в fin(). Запуск: work/.venv/bin/python work/music/music_dynamics.py вход выход"""
+import json, pathlib, subprocess, sys, wave
+import numpy as np
+
+WORK = pathlib.Path(__file__).resolve().parents[1]
+SR = 44100
+CUT_T, CUT_D = json.load(open(WORK / "film_variants.json"))["cut"]
+LEN = 41.13
+UP_DB, DIP_DB = 4.0, -10.0
+fin = lambda t: t if t <= CUT_T else max(CUT_T, t - CUT_D)
+# громче: титул, фильмы, попкорн, фильм 2, экран пополам, кадры/ракурсы, три плана
+UP = [(5.95, 19.51), (19.51, 24.70), (27.45, 35.60)]
+# тише с эхом: «в шоке», «3–5 секунд», «досматривали до конца», «это реально работает»
+DIPS = [(1.96, 1.0), (15.82, 1.2), (29.80, 1.3), (36.04, 1.1)]
+
+
+def load(path):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, "<f4").reshape(-1, 2).copy()
+
+
+def curve(n, spans, level, attack, release):
+    c = np.zeros(n)
+    pick = np.minimum if level < 0 else np.maximum
+    for a, b in spans:
+        i0, i1 = int(fin(a) * SR), min(n, int(fin(b) * SR))
+        seg = np.full(max(0, i1 - i0), level)
+        ia = int(attack * SR); seg[:ia] = np.linspace(0, level, len(seg[:ia]))
+        c[i0:i0 + len(seg)] = pick(c[i0:i0 + len(seg)], seg)
+        ir = int(release * SR); j = min(n, i1 + ir)
+        c[i1:j] = pick(c[i1:j], np.linspace(level, 0, ir)[: j - i1])
+    return c
+
+
+x = load(sys.argv[1])[: int(LEN * SR)]
+n = len(x)
+db = curve(n, UP, UP_DB, .6, .8)
+dip = curve(n, [(t - .15, t + d) for t, d in DIPS], DIP_DB, .25, .9)
+db = np.where(dip < 0, dip, db)
+dry = x * (10 ** (db / 20))[:, None]
+# эхо: последние 0.5 с перед провалом уходят в повторы и звучат в тишине провала
+wet = np.zeros_like(x)
+for t, _ in DIPS:
+    i1 = int((fin(t) - .15) * SR); i0 = max(0, i1 - SR // 2)
+    src = x[i0:i1] * np.hanning(i1 - i0)[:, None]
+    for k in range(1, 6):
+        j = i0 + int(k * .32 * SR)
+        if j + len(src) > n:
+            break
+        wet[j:j + len(src)] += src * .5 ** k * (np.array([1, .6]) if k % 2 else np.array([.6, 1]))
+X = np.fft.rfft(wet, axis=0); f = np.fft.rfftfreq(len(wet), 1 / SR)
+wet = np.fft.irfft(X / (1 + (f / 2500) ** 4)[:, None], len(wet), axis=0)
+out = np.clip(dry + wet * .9, -1, 1)
+with wave.open(sys.argv[2], "wb") as w:
+    w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
+    w.writeframes((out * 32767).astype("<i2").tobytes())
+print("подъёмов:", len(UP), "| провалов с эхом:", len(DIPS))

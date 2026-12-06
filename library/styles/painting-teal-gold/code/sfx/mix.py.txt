@@ -1,0 +1,38 @@
+"""Сведение: картинка из рендера + голос (лёгкое шумоподавление, −14 LUFS) + эффекты + музыка (−29 LUFS, приглушается под голос,
+чуть громче на вставках, провал на «Заказ мой»). Запуск: python3 work/sfx/mix.py render/gfx_vN.mp4 ../Final/выход.mp4"""
+import json, pathlib, subprocess, sys
+
+W = pathlib.Path(__file__).resolve().parents[1]
+VO, SFX, MUSIC = W / "vo_cut.wav", W / "sfx/sfx_final.wav", W / "music/goals.mp3"
+EV = json.load(open(W / "events.json"))
+LEN = EV["dur"]
+TARGET, MUSIC_LUFS = -14.0, -29.0
+video, out = sys.argv[1], sys.argv[2]
+
+
+def lufs(path, af=""):
+    r = subprocess.run(["ffmpeg", "-i", str(path), "-t", str(LEN), "-vn", "-af", (af + "," if af else "") + "loudnorm=print_format=json", "-f", "null", "-"],
+                       capture_output=True, text=True).stderr
+    return float(json.loads(r[r.rfind("{"):r.rfind("}") + 1])["input_i"])
+
+
+# голос — вариант A1 «Чистый» (выбор 2026-11-09): компрессор, затем шумодав с отслеживанием шума, экспандер в паузах, де-эссер, +2 дБ на 3.5 кГц
+VCHAIN = ("highpass=f=90,acompressor=threshold=-22dB:ratio=3:attack=6:release=100:makeup=1.5,afftdn=nf=-36:nr=24:tn=1,"
+          "agate=threshold=0.012:ratio=2.5:attack=4:release=180:range=0.25,deesser=i=0.4,equalizer=f=3500:t=q:w=1:g=2")
+gain = TARGET - lufs(VO, VCHAIN)
+mgain = MUSIC_LUFS - lufs(MUSIC)
+# громче на вставках с картинками и видео, тише на «Заказ мой»
+gfx = json.load(open(W / "events.json"))
+up = [(15.47, 26.89), (28.67, 32.17)]
+dip = (34.10, 35.25)
+upx = "+".join(f"between(t,{a},{b})" for a, b in up)
+mvol = f"pow(10,(2.5*min(1,{upx})-7*between(t,{dip[0]},{dip[1]}))/20)"
+fc = (f"[1:a]{VCHAIN},volume={gain:.2f}dB,alimiter=limit=0.89:level=false,asplit[v][sc];"
+      f"[3:a]atrim=0:{LEN},asetpts=PTS-STARTPTS,volume={mgain:.2f}dB,volume='{mvol}':eval=frame,"
+      f"afade=t=in:d=0.4,afade=t=out:st={LEN - 1.6:.2f}:d=1.6[m];"
+      f"[m][sc]sidechaincompress=threshold=0.04:ratio=3:attack=40:release=450[md];"
+      f"[v][2:a][md]amix=inputs=3:duration=first:normalize=0,alimiter=limit=0.95:level=false[a]")
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-i", str(VO), "-i", str(SFX), "-i", str(MUSIC), "-filter_complex", fc,
+                "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart",
+                "-t", str(LEN), out], check=True)
+print(f"готово: {out} | голос {gain:+.1f} дБ, музыка {mgain:+.1f} дБ")

@@ -1,0 +1,60 @@
+"""Пиксельные текстуры фона: клетка 12 px, лёгкий шум по клеткам, салатовые пятна с дизерингом Байера (как «дымка», но пикселями)."""
+import struct, zlib, pathlib
+import numpy as np
+
+OUT = pathlib.Path(__file__).resolve().parent / "assets"
+W, H, C = 1080, 1920, 12
+w, h = W // C, H // C
+rng = np.random.default_rng(7)
+B4 = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16
+
+
+def png(path, img):
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    raw = b"".join(b"\x00" + row.tobytes() for row in img)
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", img.shape[1], img.shape[0], 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def blobs(spec):
+    y, x = np.mgrid[0:h, 0:w]
+    f = np.zeros((h, w))
+    for cx, cy, r, a in spec:
+        f += a * np.exp(-(((x - cx) ** 2 + (y - cy) ** 2) / (2 * r * r)))
+    return np.clip(f, 0, 1)
+
+
+def dither(f, levels):
+    t = np.tile(B4, (h // 4 + 1, w // 4 + 1))[:h, :w]
+    return np.floor(f * levels + t) / levels
+
+
+def up(a):
+    return np.repeat(np.repeat(a, C, 0), C, 1)
+
+
+def grid_lines(img, color, alpha):
+    img[::C, :, :] = img[::C, :, :] * (1 - alpha) + np.array(color) * alpha
+    img[:, ::C, :] = img[:, ::C, :] * (1 - alpha) + np.array(color) * alpha
+    return img
+
+
+lime, deep = np.array([215, 255, 58]), np.array([166, 212, 26])
+# тёмная: почти чёрный, шум клеток, тусклое салатовое свечение лесенкой
+f = dither(blobs([(15, 40, 22, .55), (75, 125, 26, .45)]), 5) * .22
+n = rng.random((h, w)) * 7
+base = np.array([14, 15, 11], float)
+cell = base + n[..., None] + f[..., None] * (lime - base)
+png(OUT / "px_dark.png", grid_lines(up(cell), (255, 255, 255), .035))
+# светлая: молочный фон, салатовые пятна пикселями
+f = dither(blobs([(18, 45, 24, 1.0), (72, 120, 27, .9)]), 6) * .75
+n = rng.random((h, w)) * 4
+base = np.array([247, 248, 242], float)
+cell = base - n[..., None] + f[..., None] * (lime - base)
+cell[f > .55] = cell[f > .55] * .8 + deep * .2
+png(OUT / "px_light.png", grid_lines(up(cell), (14, 15, 11), .05))
+# кремовая «бумага» как в референсе pixelated — без пятен, едва заметная сетка
+cell = np.array([248, 244, 232], float) - rng.random((h, w))[..., None] * 3
+png(OUT / "px_cream.png", grid_lines(up(cell), (14, 15, 11), .04))
+print("ok")

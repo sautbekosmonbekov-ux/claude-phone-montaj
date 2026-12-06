@@ -1,0 +1,14 @@
+#!/bin/zsh
+# Превью хуков: сборка → рендер 0–3.2 с → эффекты → сведение (голос без обработки). Запуск: zsh work/render_hooks.sh D E F
+cd ~/Desktop/МонтажГастро/work
+PY=~/Desktop/Монтаж_2026-11-05/work/.venv/bin/python
+for H in "$@"; do
+  HOOK=$H $PY build_gfx.py | tail -2
+  (cd hf && npx --yes hyperframes@0.9.9 render -w 4 --start 0 --end 3.2 -o ../render/hook_$H.mp4 --quality delivery . 2>&1 | grep -E "rendered|rror")
+  $PY sfx/build_sfx.py | tail -1
+  ffmpeg -v error -y -i render/hook_$H.mp4 -i vo.wav -i sfx/sfx_final.wav -filter_complex "[1:a]anull[v];[v][2:a]amix=inputs=2:duration=first:normalize=0[a]" \
+    -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 256k -ar 48000 -movflags +faststart -t 3.2 review/hook/hook_$H.mp4
+  ffmpeg -v error -y -i review/hook/hook_$H.mp4 -vf "fps=5,scale=270:-2,tile=8x2" -frames:v 1 review/hook/fr/sheet_$H.png
+  ffmpeg -v error -y -ss 0.8 -i review/hook/hook_$H.mp4 -frames:v 1 -vf scale=540:-2 -q:v 3 review/hook/poster_$H.jpg
+  echo "готово $H"
+done

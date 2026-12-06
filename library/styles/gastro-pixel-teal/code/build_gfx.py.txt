@@ -1,0 +1,520 @@
+"""Ролик «Гастро» по нарезке пользователя (CapCut, 51.7 с) → work/hf/index.html + work/events.json.
+Монтаж: «пополам» (R40: бирюзовая панель 0–768 с пиксельными иконками и списками, спикер сдвинут вниз, субтитры 1–2 слова на стыке)
+чередуется со «спикером во весь экран» (медленный наезд, сложные субтитры: две строки, ключевое слово крупно, стеклянная капсула, маленькие пиксельные иконки).
+Смена подачи — на склейках пользователя. Время — время нарезки (words.json / subs.json).
+Рендер: cd work/hf && npx --yes hyperframes@0.9.9 render -o ../render/gfx_vN.mp4 --quality delivery ."""
+import json, os, pathlib, re, sys
+
+W = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(W / "review"))
+from build_s4 import CSS as S4CSS  # noqa: E402
+
+WORDS = json.load(open(W / "words.json"))
+SUBS = json.load(open(W / "subs.json"))
+PX = json.load(open(W / "hf/assets/px/px.json"))
+DUR = 51.7
+A = "assets/"
+SEAM = 768
+EYES = "540px 640px"
+EV, JS, HTML = [], [], []
+CAP_TOP = 1340
+HOOK = os.environ.get("HOOK", "A")        # вариант хука: A «из-за спины», B «удар», C «пиксели»; D/E/F — крупный узкий шрифт по референсу (hook_big.py)
+HOOK_CSS = ""
+CAM = "#a-roll,#cut" + (",#bt" if HOOK in ("A", "B", "C") else "")                    # всё, что движется вместе с камерой (видео, вырезанный спикер, слово за спиной)
+norm = lambda x: x.strip(" ,.?!-—").lower().replace("ё", "е")
+
+
+def t(word, after=0.0):
+    return next(w["s"] for w in WORDS if w["s"] >= after - .01 and norm(w["t"]) == norm(word))
+
+
+# ────────── подача по секциям (границы — склейки пользователя) ──────────
+SEC = [("F", 0.0, 6.167), ("S", 6.167, 15.6, 518), ("F", 15.6, 18.933), ("S", 18.933, 23.667, 518), ("F", 23.667, 26.7),
+       ("S", 26.7, 36.1, 518), ("F", 36.1, 38.967), ("S", 38.967, 45.267, 563), ("F", 45.267, DUR)]
+S_RANGES = [(s[1], s[2]) for s in SEC if s[0] == "S"]
+
+
+def clip(id_, a, b, cls, inner, track, z, style=""):
+    HTML.append(f'<div class="clip {cls}" id="{id_}" data-start="{a:.3f}" data-duration="{b - a:.3f}" data-track-index="{track}" style="z-index:{z};{style}">{inner}</div>')
+
+
+# ────────── пиксельные спрайты ──────────
+def spr(id_, name, S, cx, bottom, extra=""):
+    w, h, n = PX[name]
+    return (f'<div class="spr" id="{id_}" style="left:{cx - w * S // 2}px;top:{bottom - h * S}px;width:{w * S}px;height:{h * S}px;'
+            f'background-image:url({A}px/{name}.png);background-size:{n * w * S}px {h * S}px;{extra}"></div>')
+
+
+def run(id_, name, S, a, b):
+    """Покадровая анимация спрайта 12 к/с с a до b (ступеньками)."""
+    w, h, n = PX[name]
+    if n < 2:
+        return
+    cyc = n / 12
+    rep = max(0, int((b - a) / cyc + .999) - 1)
+    JS.append(f'tl.fromTo("#{id_}",{{backgroundPosition:"0px 0px"}},{{backgroundPosition:"-{n * w * S}px 0px",ease:"steps({n})",duration:{cyc:.4f},repeat:{rep},immediateRender:false}},{a:.3f});')
+
+
+def pixpop(sel, at, ev="pix"):
+    """Появление ступеньками с перелётом (как в пиксельных играх)."""
+    JS.append(f'tl.set("{sel}",{{scale:0}},0);')
+    for k, s in enumerate((.25, .55, .85, 1.12, 1.05, 1.0)):
+        JS.append(f'tl.set("{sel}",{{scale:{s}}},{at + k / 30:.3f});')
+    if ev:
+        EV.append((at, ev))
+
+
+def hop(sel, S, a, b, period=1.0, amp=(0, 1, 2, 2, 1, 0)):
+    """Подпрыгивание шагами по пикселю: раз в period секунд."""
+    x = a
+    while x + len(amp) / 12 < b:
+        for k, v in enumerate(amp):
+            JS.append(f'tl.set("{sel}",{{y:{-v * S}}},{x + k / 12:.3f});')
+        x += period
+
+
+def puff(id_, cx, cy, S, at):
+    """Пиксельное облачко на месте исчезнувшей иконки."""
+    w, h, n = PX["puff"]
+    el = spr(id_, "puff", S, cx, cy + h * S // 2, "background-repeat:no-repeat;opacity:0")
+    JS.append(f'tl.set("#{id_}",{{opacity:1}},{at:.3f});')
+    JS.append(f'tl.fromTo("#{id_}",{{backgroundPosition:"0px 0px"}},{{backgroundPosition:"-{n * w * S}px 0px",ease:"steps({n})",duration:{n / 12:.3f},immediateRender:false}},{at:.3f});')
+    JS.append(f'tl.set("#{id_}",{{opacity:0}},{at + n / 12:.3f});')
+    EV.append((at, "popq"))
+    return el
+
+
+def hide(sel, at):
+    JS.append(f'tl.set("{sel}",{{opacity:0}},{at:.3f});')
+
+
+# ────────── плашки-списки ──────────
+CHK = '<i class="ck"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i>'
+
+
+def pl(id_, kind, text):
+    if kind == "risk":
+        inner = f'<i class="dt"></i>{text}'
+    elif kind == "ok":
+        inner = f'{CHK}{text}'
+    elif kind == "no":
+        inner = f'<s>{text}</s>'
+    else:
+        inner = text
+    return f'<div class="pl {kind}" id="{id_}">{inner}</div>'
+
+
+def plist(id_, items, top=None):
+    """items: [(kind, text, at)] → колонка справа от иконки; каждая плашка выезжает в свой момент."""
+    html = f'<div class="lst" id="{id_}" style="top:{top or 440}px">' + "".join(pl(f"{id_}_{k}", kind, txt) for k, (kind, txt, at) in enumerate(items)) + "</div>"
+    for k, (kind, txt, at) in enumerate(items):
+        JS.append(f'tl.from("#{id_}_{k}",{{opacity:0,x:80,scale:.85,duration:.38,ease:"back.out(1.8)"}},{at:.3f});')
+        EV.append((at, "wrong" if kind == "no" else "pop"))
+        if kind == "no":
+            JS.append(f'tl.from("#{id_}_{k} s",{{"--k":0,duration:.3,ease:"power2.out"}},{at + .25:.3f});')
+    return html
+
+
+def out_list(id_, at):
+    JS.append(f'tl.fromTo("#{id_} .pl",{{opacity:1,x:0}},{{opacity:0,x:60,duration:.22,ease:"power2.in",stagger:.04,immediateRender:false}},{at:.3f});')
+
+
+PANEL_BG = 'radial-gradient(75% 65% at 50% 48%, #14b8a6 0%, #0b7f7a 60%, #064e4a 100%)'
+
+
+def panel(id_, a, b, Y, inner):
+    """Панель секции «пополам»: съезжает сверху вместе со сдвигом спикера, в конце уезжает вверх (шторка)."""
+    clip(id_, a, b + .3, "pnlc", f'<div class="pnl" id="{id_}p">{inner}</div>', 5, 20)
+    JS.append(f'tl.fromTo("#{id_}p",{{y:-{SEAM}}},{{y:0,duration:.36,ease:"power3.out",immediateRender:false}},{a:.3f});')
+    JS.append(f'tl.fromTo("#{id_}p",{{y:0}},{{y:-{SEAM + 40},duration:.3,ease:"power3.in",immediateRender:false}},{b:.3f});')
+    EV.append((a, "zoom"))
+
+
+IC_X, IC_B = 275, 650           # центр иконки слева и низ иконки в панели
+SH = lambda id_, w: f'<div class="psh" id="{id_}" style="left:{IC_X - w // 2}px;top:{IC_B - 14}px;width:{w}px"></div>'
+
+# ── S1: корова → бутылка + риски → пачка MILK + витамины
+a, b, Y = 6.167, 15.6, 518
+S = 11
+bot_at = t("риск") - .06
+mag_at = 12.0
+walk_end = 7.25
+inner = SH("s1sh", 300)
+inner += spr("cw_w", "cow_walk", S, 540, IC_B) + spr("cw_i", "cow_idle", S, 540, IC_B, "opacity:0")
+inner += puff("pf1", 540, IC_B - 160, 12, bot_at)
+inner += spr("fb", "farm_bottle", S, IC_X, IC_B) + puff("pf2", IC_X, IC_B - 190, 12, mag_at + .02)
+inner += spr("ct", "carton", 10, IC_X, IC_B)
+inner += plist("l1", [("risk", "туберкулёз", t("туберкулёза,")), ("risk", "сальмонеллёз", t("сальмонеллёза,")),
+                      ("risk", "листериоз", t("листериоза")), ("risk", "кишечные инфекции", t("кишечных"))])
+inner += plist("l2", [("ok", "витамины", t("витамины")), ("ok", "микроэлементы", t("микроэлементы,")), ("q", "никуда не деваются", t("никуда"))])
+panel("s1", a, b, Y, inner)
+w_, h_, n_ = PX["cow_walk"]
+dist = (1080 + w_ * S // 2) - 540
+steps = dist // S
+JS.append(f'tl.fromTo("#cw_w",{{x:{steps * S}}},{{x:0,duration:{walk_end - a - .1:.3f},ease:"steps({steps})",immediateRender:false}},{a + .1:.3f});')
+JS.append(f'tl.set("#cw_w",{{x:{steps * S}}},0);')
+run("cw_w", "cow_walk", S, a, walk_end)
+JS.append(f'tl.set("#cw_w",{{opacity:0}},{walk_end:.3f});tl.set("#cw_i",{{opacity:1}},{walk_end:.3f});')
+run("cw_i", "cow_idle", S, walk_end, bot_at)
+EV += [(a + .1 + k * .33, "step") for k in range(3)]
+JS.append(f'tl.set("#s1sh",{{opacity:0,left:390}},0);tl.set("#s1sh",{{opacity:1}},{walk_end:.3f});')
+hide("#cw_i", bot_at); JS.append(f'tl.set("#s1sh",{{left:{IC_X - 130},width:260}},{bot_at:.3f});')
+JS.append(f'tl.set("#fb",{{opacity:0}},0);tl.set("#fb",{{opacity:1}},{bot_at + .1:.3f});')
+pixpop("#fb", bot_at + .1)
+run("fb", "farm_bottle", S, bot_at, mag_at)
+hide("#fb", mag_at + .02)
+out_list("l1", mag_at - .05)
+JS.append(f'tl.set("#ct",{{opacity:0}},0);tl.set("#ct",{{opacity:1}},{mag_at + .12:.3f});')
+pixpop("#ct", mag_at + .12)
+run("ct", "carton", 10, mag_at, b)
+hop("#ct", 10, mag_at + .6, b)
+
+# ── S2: пачка, вокруг микробы — на «нет» исчезают; плашки
+a, b, Y = 18.933, 23.667, 518
+no_at = t("нет,", a)
+gp = [(110, 290), (470, 240), (450, 560)]
+inner = SH("s2sh", 300) + spr("ct2", "carton", 10, IC_X, IC_B)
+for k, (x, y) in enumerate(gp):
+    inner += spr(f"g2_{k}", "germ", 5, x, y + 90) + puff(f"pf3_{k}", x, y, 7, no_at + k * .07)
+inner += plist("l3", [("ok", "бактерий нет", no_at + .1), ("ok", "защитная упаковка", t("упаковку,", a))])
+panel("s2", a, b, Y, inner)
+pixpop("#ct2", a + .05)
+run("ct2", "carton", 10, a, b)
+for k in range(3):
+    pixpop(f"#g2_{k}", a + .12 + k * .08, ev="popq")
+    run(f"g2_{k}", "germ", 5, a, no_at + .2)
+    hop(f"#g2_{k}", 5, a + .4 + k * .1, no_at, period=.4)
+    hide(f"#g2_{k}", no_at + k * .07)
+
+# ── S3: рыба с ферм → микроб + «не паразиты, а кишечные инфекции»
+a, b, Y = 26.7, 36.1, 518
+g_at = 30.633
+inner = SH("s3sh", 320) + spr("fi", "fish", 10, IC_X, IC_B - 60) + puff("pf4", IC_X, IC_B - 190, 12, g_at + .02) + spr("gm", "germ", 10, IC_X, IC_B)
+inner += plist("l4", [("ok", "рыба с ферм", t("фермах,", a)), ("no", "паразиты", t("паразитоза.", a))])
+inner += plist("l5", [("no", "паразиты", t("паразиты,", g_at)), ("risk", "кишечные инфекции", t("кишечные", g_at)),
+                      ("q", "неправильное хранение", t("неправильно", g_at))])
+panel("s3", a, b, Y, inner)
+pixpop("#fi", a + .15)
+run("fi", "fish", 10, a, g_at)
+JS.append(f'tl.fromTo("#fi",{{x:-20}},{{x:20,duration:1.2,ease:"steps(4)",yoyo:true,repeat:2,immediateRender:false}},{a + .4:.3f});')
+hide("#fi", g_at + .02)
+out_list("l4", g_at - .05)
+JS.append(f'tl.set("#gm",{{opacity:0}},0);tl.set("#gm",{{opacity:1}},{g_at + .12:.3f});')
+pixpop("#gm", g_at + .12)
+run("gm", "germ", 10, g_at, b)
+hop("#gm", 10, g_at + .7, b, period=.8)
+
+# ── S4: фермер с вопросом + вопросы списком
+a, b, Y = 38.967, 45.267, 563
+inner = SH("s4sh", 280) + spr("fm", "farmer", 10, IC_X, IC_B) + spr("ak", "ask", 8, IC_X + 150, IC_B - 330)
+inner += plist("l6", [("q", "как выращивали?", t("как", 41)), ("q", "чем болели?", t("чем", 43)), ("q", "какие лекарства?", t("давали", 43))])
+panel("s4", a, b, Y, inner)
+pixpop("#fm", a + .15)
+run("fm", "farmer", 10, a, b)
+pixpop("#ak", t("доверять", a), ev="pix")
+JS.append(f'tl.fromTo("#ak",{{y:0}},{{y:-16,duration:.5,ease:"steps(2)",yoyo:true,repeat:9,immediateRender:false}},{t("доверять", a) + .3:.3f});')
+
+# ────────── видео: сдвиг в «пополам», наезды и удары-зумы во весь экран ──────────
+# Только set/fromTo с явными значениями: рендер считает кадры параллельно, «to» от текущего состояния давал дрожание.
+JS.append(f'tl.set("{CAM}",{{transformOrigin:"{EYES}",scale:1,y:0}},0);')
+PUNCH = [  # (слово, после, до, масштаб) — удар-зум на ключевом слове до начала следующей группы
+    ("фермерские", 0, "Истерия,", 1.15), ("бред.", 5, None, 1.2), ("полезные", 17, None, 1.15), ("сырой", 24, "в", 1.15),
+    ("полезнее", 37, None, 1.15), ("чётко", 46, "Будьте", 1.12), ("подписывайтесь", 49, "и", 1.15)]
+for sec in SEC:
+    if sec[0] == "S":
+        _, a, b, Y = sec
+        JS.append(f'tl.fromTo("{CAM}",{{y:0,scale:1}},{{y:{Y},scale:1,duration:.36,ease:"power3.out",immediateRender:false}},{a:.3f});')
+        continue
+    _, a, b = sec
+    base = lambda x: 1 + .06 * (x - a) / (b - a)          # медленный наезд через всю секцию
+    pts = []
+    for w, after, until, sc in PUNCH:
+        p0 = t(w, after)
+        if a <= p0 < b:
+            p1 = min(b, t(until, p0 + .01)) if until else b
+            pts.append((p0, p1, sc))
+    x, segs = a, []
+    for p0, p1, sc in pts:
+        segs.append((x, p0, base(x), base(p0)))                # плавный наезд
+        segs.append((p0, p1, sc + base(p0) - 1, sc + base(p1) - 1))   # удар и держим
+        EV.append((p0, "zoom"))
+        x = p1
+    segs.append((x, b, base(x), base(b)))
+    for x0, x1, s0, s1 in segs:
+        if x1 - x0 < .01:
+            continue
+        JS.append(f'tl.fromTo("{CAM}",{{y:0,scale:{s0:.4f}}},{{y:0,scale:{s1:.4f},duration:{x1 - x0:.3f},ease:"none",immediateRender:false}},{x0:.3f});')
+    if a > 0:
+        EV.append((a, "zoom"))
+
+# ────────── субтитры в «пополам»: 1–2 слова на стыке ──────────
+for k, c in enumerate(SUBS):
+    if not any(x0 - .05 <= c["s"] < x1 for x0, x1 in S_RANGES):
+        continue
+    x0, x1 = next((x0, x1) for x0, x1 in S_RANGES if x0 - .05 <= c["s"] < x1)
+    a, b = max(c["s"], x0 + .05), min(c["e"], x1)
+    if b - a < .08:
+        continue
+    words = " ".join(f'<span class="cw">{w}</span>' for w in c["text"].lower().split())
+    clip(f"sc{k}", a, b, "scap", f'<div class="capl" style="top:{SEAM - 46}px">{words}</div>', 7, 40)
+    JS.append(f'tl.from("#sc{k} .capl",{{opacity:0,y:18,scale:.94,duration:.18,ease:"power2.out"}},{a:.3f});')
+    EV.append((a + .03, "click"))
+
+
+# ────────── хук: «никогда» огромное за спиной спикера, «не ешьте / фермерские продукты» спереди + пиксельная морковка ──────────
+H_END = t("Истерия,") - .04
+if HOOK in ("A", "B", "C"):
+    HTML.append(f'<video id="cut" class="clip" src="{A}cutout.mov" muted playsinline data-start="0" data-duration="6.167" data-track-index="1" style="z-index:3"></video>')
+    bt_letters = "".join(f'<span class="bl">{ch}</span>' for ch in "никогда")
+    clip("bt", 0, H_END + .5, "btc", f'<div class="btwrap"><div class="btw" id="btw">{bt_letters}</div></div>', 2, 2)
+    w_n = [("не", t("не")), ("ешьте", t("ешьте"))]
+    k_n = [("фермерские", t("фермерские")), ("продукты", t("продукты."))]
+    def hw(i, w, cls=""):
+        inner = "".join(f'<span class="ch">{c}</span>' for c in w) if HOOK == "C" else w
+        if w == "фермерские":
+            return f'<span class="glp" id="hkp"><span class="w wp" id="hk{i}">{inner}</span></span>'
+        return f'<span class="w {"plain" if HOOK == "C" else ""}" id="hk{i}">{inner}</span>'
+    front = (f'<div class="col" style="top:{CAP_TOP - 40}px"><div class="sub hks">' + " ".join(hw(i, w) for i, (w, _) in enumerate(w_n)) + '</div>'
+             f'<div class="key hkk">{hw(2, "фермерские")}</div><div class="key hkk">{hw(3, "продукты")}</div></div>')
+    clip("hk", 0, H_END, "cap hkc", front, 7, 40)
+    clip("hkcc", 0 if HOOK == "A" else t("фермерские") - .05, H_END, "sic", spr("hkc", "carrot", 6, 845, CAP_TOP + 50), 8, 45)
+    run("hkc", "carrot", 6, 0, H_END)
+    ws_all = w_n + k_n
+    if HOOK == "A":          # из-за спины: буквы поднимаются из-за головы, слова спереди всплывают
+        JS.append('tl.from("#btw .bl",{y:330,opacity:0,duration:.55,ease:"power3.out",stagger:.045},0.02);')
+        EV += [(0.02, "soft"), (0.1, "click5")]
+        for i, (w, x) in enumerate(ws_all):
+            if w == "фермерские":
+                JS.append(f'tl.from("#hkp",{{opacity:0,scale:.6,duration:.5,ease:"back.out(1.8)"}},{x:.3f});')
+                JS.append(f'tl.from("#hk{i}",{{opacity:0,y:30,duration:.38,ease:"power3.out"}},{x + .06:.3f});')
+            else:
+                JS.append(f'tl.from("#hk{i}",{{opacity:0,y:50,scale:.88,filter:"blur(10px)",duration:.4,ease:"power3.out"}},{x:.3f});')
+            EV.append((x + .07, "click5" if i >= 2 else "click"))
+        # морковка как в D (выбор пользователя 2026-11-11): с первого кадра плавно поднимается снизу по пиксельной сетке, в конце уезжает вниз
+        S_, Y0, RISE = 6, 780, 1.05
+        for k in range(int(RISE * 30) + 1):
+            e = 1 - (1 - k / (RISE * 30)) ** 3
+            JS.append(f'tl.set("#hkc",{{y:{round(Y0 * (1 - e) / S_) * S_}}},{k / 30:.3f});')
+        EV.append((RISE - .05, "pix"))
+        hop("#hkc", S_, RISE + .25, H_END - .35, period=.55)
+        JS.append('tl.set("#hkc",{scale:1},0);')                 # уход — пиксельно сжимается на месте (вниз нельзя: пролетела бы сквозь «фермерские»)
+        for k, sc in enumerate((1.08, .8, .5, .2, 0)):
+            JS.append(f'tl.set("#hkc",{{scale:{sc}}},{H_END - .2 + k / 30:.3f});')
+        JS.append(f'tl.fromTo("#btw",{{y:0,opacity:1}},{{y:260,opacity:0,duration:.35,ease:"power3.in",immediateRender:false}},{H_END - .3:.3f});')
+    elif HOOK == "B":        # удар: слово влетает огромным, тряска и вспышка; слова спереди «впечатываются»
+        JS.append('tl.from("#btw",{scale:2.8,opacity:0,filter:"blur(24px)",duration:.3,ease:"power4.out"},0.0);')
+        for k, dx in enumerate((14, -12, 9, -7, 4, -2, 0)):
+            JS.append(f'tl.set("{CAM}",{{x:{dx}}},{.28 + k / 30:.3f});')
+        clip("hfl", 0, .5, "flash", "", 9, 90)
+        JS.append('tl.fromTo("#hfl",{opacity:.85},{opacity:0,duration:.3,ease:"power2.out",immediateRender:false},0.26);')
+        EV += [(0.0, "long"), (0.28, "camera")]
+        for i, (w, x) in enumerate(ws_all):
+            sel = "#hkp" if w == "фермерские" else f"#hk{i}"
+            JS.append(f'tl.from("{sel}",{{opacity:0,scale:1.9,filter:"blur(12px)",duration:.22,ease:"power4.out"}},{x:.3f});')
+            EV.append((x + .05, "click5"))
+        JS.append(f'tl.fromTo("#hkc",{{y:-700}},{{y:0,duration:.45,ease:"steps(6)",immediateRender:false}},{t("фермерские"):.3f});')
+        JS.append(f'tl.set("#hkc",{{y:-700}},0);')
+        hop("#hkc", 6, t("фермерские") + .5, H_END, period=.6)
+        EV.append((t("фермерские") + .45, "pix"))
+        JS.append(f'tl.fromTo("#btw",{{scale:1,opacity:1}},{{scale:.6,opacity:0,duration:.25,ease:"power3.in",immediateRender:false}},{H_END - .25:.3f});')
+    else:                    # пиксели: буквы появляются ступеньками, слова спереди печатаются, морковка собирается
+        for k in range(7):
+            x = .02 + k * .07
+            JS.append(f'tl.set("#btw .bl:nth-child({k + 1})",{{scale:0}},0);')
+            for j, sc in enumerate((.35, .7, 1.15, 1.0)):
+                JS.append(f'tl.set("#btw .bl:nth-child({k + 1})",{{scale:{sc}}},{x + j / 30:.3f});')
+            EV.append((x, "pix" if k in (0, 6) else "click"))
+        for i, (w, x) in enumerate(ws_all):
+            sel = f"#hk{i}"
+            n = len(w)
+            JS.append(f'tl.set("{sel} .ch",{{opacity:0}},0);')
+            for c in range(1, n + 1):
+                JS.append(f'tl.set("{sel} .ch:nth-child({c})",{{opacity:1}},{x + c * .028:.3f});')
+            if w == "фермерские":
+                JS.append(f'tl.from("#hkp",{{opacity:0,duration:.01}},{x:.3f});')
+            EV.append((x, "keys" if n > 4 else "click"))
+        pixpop("#hkc", t("фермерские") + .2)
+        JS.append(f'tl.fromTo("#btw",{{opacity:1}},{{opacity:0,duration:.2,ease:"steps(3)",immediateRender:false}},{H_END - .2:.3f});')
+
+else:
+    import hook_big
+    HOOK_CSS = hook_big.build(globals(), H_END)
+
+# ────────── сложные субтитры на спикере (две строки, ключевое крупно, капсула) ──────────
+CAPS = [  # (мелкая строка, крупная строка, слова в капсуле[, искать после]) — не больше 3 слов на экран
+    ("", "Истерия,", set(), 2.3),
+    ("что всё", "фермерское", set()),
+    ("натуральное", "полезное,", set()),
+    ("это полнейший", "бред.", set()),
+    ("Даже", "ультрапастеризованное", set(), 15.5),
+    ("молоко", "содержит", set()),
+    ("все", "полезные вещества.", {"полезные"}),
+    ("", "Не бойтесь", set(), 23.6),
+    ("", "сырой рыбы", {"сырой"}),
+    ("", "в ресторанах", set()),
+    ("и", "суши.", set()),
+    ("", "Мясо и птица", set(), 36.0),
+    ("", "на рынках", set()),
+    ("ничем не", "полезнее", {"полезнее"}),
+    ("", "магазинных.", set()),
+    ("А в магазинной", "продукции", set(), 45.2),
+    ("всё", "чётко", {"чётко"}),
+    ("", "и строго.", set()),
+    ("Будьте", "благоразумны,", set()),
+    ("", "подписывайтесь", {"подписывайтесь"}),
+    ("и не", "бойтесь", set()),
+    ("", "магазинной еды.", set()),
+]
+F_RANGES = [(s[1], s[2]) for s in SEC if s[0] == "F"]
+cursor, groups = 0.0, []
+for small, key, cap, *after in CAPS:
+    cursor = max(cursor, after[0]) if after else cursor
+    ws = []
+    for tok in small.split():
+        x = t(tok, cursor); ws.append((tok, x, False)); cursor = x + .01
+    for tok in key.split():
+        x = t(tok, cursor); ws.append((tok, x, True)); cursor = x + .01
+    groups.append([small, key, cap, ws])
+disp = lambda w: w.strip(",.").lower()
+for i, (small, key, cap, ws) in enumerate(groups):
+    a = ws[0][1]
+    sec = next((x0, x1) for x0, x1 in F_RANGES if x0 - .05 <= a < x1)
+    a = max(a, sec[0])
+    b = groups[i + 1][3][0][1] if i + 1 < len(groups) else DUR
+    b = min(b, sec[1])
+    def wspan(k, w, big):
+        if big and norm(w) in {norm(c) for c in cap}:
+            return f'<span class="glp" id="c{i}p"><span class="w wp" id="c{i}w{k}">{disp(w)}</span></span>'
+        return f'<span class="w" id="c{i}w{k}">{disp(w)}</span>'
+    sm = " ".join(wspan(k, w, big) for k, (w, x, big) in enumerate(ws) if not big)
+    kk = " ".join(wspan(k, w, big) for k, (w, x, big) in enumerate(ws) if big)
+    inner = f'<div class="col" style="top:{CAP_TOP}px">' + (f'<div class="sub">{sm}</div>' if sm else "") + f'<div class="key">{kk}</div></div>'
+    clip(f"c{i}", a, b, "cap", inner, 7, 40)
+    n_small = 0
+    for k, (w, x, big) in enumerate(ws):
+        at = max(x, a)
+        if big and norm(w) in {norm(c) for c in cap}:
+            JS.append(f'tl.from("#c{i}p",{{opacity:0,scale:.6,duration:.5,ease:"back.out(1.8)"}},{at:.3f});')
+            JS.append(f'tl.from("#c{i}w{k}",{{opacity:0,y:30,duration:.38,ease:"power3.out"}},{at + .06:.3f});')
+            EV.append((at + .07, "click5"))
+        elif big:
+            JS.append(f'tl.from("#c{i}w{k}",{{opacity:0,y:60,scale:.86,filter:"blur(10px)",duration:.42,ease:"power3.out"}},{at:.3f});')
+            EV.append((at + .07, "click5"))
+        else:
+            JS.append(f'tl.from("#c{i}w{k}",{{opacity:0,y:30,duration:.32,ease:"power3.out"}},{at:.3f});')
+            n_small += 1
+            if n_small <= 4:
+                EV.append((at + .07, "click"))
+for x0, x1 in F_RANGES:                                 # тёмная подложка под субтитрами на спикере
+    clip(f"sh{int(x0 * 10)}", x0, x1, "shd", "", 2, 10)
+
+# ────────── маленькие пиксельные иконки на спикере ──────────
+def side_icon(id_, name, S, cx, bottom, at, b, anim=True):
+    clip(id_ + "c", at, b, "sic", spr(id_, name, S, cx, bottom), 6, 35)
+    pixpop("#" + id_, at)
+    if anim:
+        run(id_, name, S, at, b)
+    hop("#" + id_, S, at + .5, b, period=.9)
+
+
+IB = CAP_TOP - 6                                         # низ иконок — у верхней строки субтитров, не у лица
+side_icon("su", "sushi", 8, 880, IB, t("суши.", 23.6) - .05, 26.7)
+side_icon("dr", "drumstick", 7, 190, IB, t("Мясо") + .02, 38.967, anim=False)
+side_icon("st", "steak", 7, 890, IB, t("птица") + .02, 38.967, anim=False)
+# «чётко и строго»: галочка рисуется по пикселю
+ck = t("чётко") - .05
+w_, h_, n_ = PX["check"]
+clip("ckc", ck, t("Будьте"), "sic", spr("ck", "check", 7, 880, IB), 6, 35)
+pixpop("#ck", ck)
+JS.append(f'tl.fromTo("#ck",{{backgroundPosition:"0px 0px"}},{{backgroundPosition:"-{(n_ - 1) * w_ * 7}px 0px",ease:"steps({n_ - 1})",duration:{(n_ - 1) / 20:.3f},immediateRender:false}},{ck + .15:.3f});')
+EV.append((ck + .15 + (n_ - 1) / 20, "click5"))
+hop("#ck", 7, ck + .9, t("Будьте"), period=.9)
+hp = t("подписывайтесь")
+side_icon("hr", "heart", 9, 885, IB, hp, DUR, anim=False)
+JS.append(f'tl.fromTo("#hr",{{scale:1}},{{scale:1.15,duration:.25,ease:"steps(2)",yoyo:true,repeat:7,immediateRender:false}},{hp + .3:.3f});')
+EV.append((hp + .05, "bells"))
+
+CSS = S4CSS.replace("url(../", "url(") + """
+html, body { background:#000; }
+#root { background:#000; overflow:hidden; }
+.clip { position:absolute; inset:0; }
+#a-roll, #cut { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.btc { pointer-events:none; }
+.btwrap { position:absolute; left:0; right:0; top:262px; text-align:center; }
+.btw { display:inline-block; white-space:nowrap; font:800 330px/1 var(--font); letter-spacing:-14px; transform-origin:50% 60%; }
+.btw .bl { display:inline-block; transform-origin:50% 100%; background:linear-gradient(180deg,#ffffff 0%,#ffffff 40%,#cfd5da 100%); -webkit-background-clip:text; background-clip:text; color:transparent;
+           padding:.1em .02em .2em; margin:-.1em -.02em -.2em; filter:drop-shadow(0 10px 30px rgba(0,0,0,.35)); }
+.flash { background:#fff; pointer-events:none; }
+.cap .w.plain:not(.wp) { background:none; -webkit-background-clip:border-box; background-clip:border-box; color:#fff; }
+.cap .w.plain .ch { background:linear-gradient(180deg,#ffffff 0%,#ffffff 42%,#c4cacf 100%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.hkc .ch { display:inline-block; }
+.hkc .sub.hks { font-size:84px; }
+.hkc .key.hkk { font-size:150px; line-height:.86; }
+.hkc .key.hkk + .key.hkk { margin-top:-6px; }
+.pnlc { pointer-events:none; }
+.pnl { position:absolute; left:0; top:0; width:1080px; height:""" + str(SEAM) + """px; overflow:hidden; background:""" + PANEL_BG + """;
+       box-shadow:0 18px 40px rgba(0,0,0,.35); }
+.pnl:after { content:""; position:absolute; inset:0; background-image:linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+       background-size:24px 24px; pointer-events:none; }
+.spr { position:absolute; image-rendering:pixelated; background-repeat:repeat-x; transform-origin:50% 100%; }
+.psh { position:absolute; height:28px; border-radius:50%; background:rgba(3,45,42,.32); }
+.lst { position:absolute; left:490px; transform:translateY(-50%); display:flex; flex-direction:column; align-items:flex-start; gap:18px; }
+.pl { display:inline-flex; align-items:center; gap:14px; height:90px; padding:0 34px; border-radius:45px; font:700 44px/1 var(--font); letter-spacing:-.7px; white-space:nowrap;
+      background:#fff; color:#064e4a; box-shadow:0 12px 30px rgba(2,40,38,.3); }
+.pl.risk { color:#fff; background:linear-gradient(120deg,#ff5a4f,#d70015); box-shadow:0 12px 30px rgba(110,0,10,.4); }
+.pl .dt { width:16px; height:16px; border-radius:50%; background:#fff; display:block; }
+.pl .ck { width:50px; height:50px; border-radius:50%; background:#14b8a6; display:grid; place-items:center; } .pl .ck svg { width:30px; height:30px; }
+.pl.no { color:#8e8e93; } .pl.no s { --k:1; text-decoration:none; position:relative; }
+.pl.no s:after { content:""; position:absolute; left:-8px; right:-8px; top:50%; height:6px; border-radius:3px; background:#ff3b30; transform:rotate(-4deg) scaleX(var(--k)); transform-origin:0 50%; }
+.pl.q { color:#0b7f7a; }
+.capl { position:absolute; left:50px; right:50px; text-align:center; font:700 80px/1 var(--font); letter-spacing:-3px; white-space:nowrap;
+        filter:drop-shadow(0 3px 0 rgba(0,0,0,.35)) drop-shadow(0 10px 24px rgba(0,0,0,.45)); }
+.cw { display:inline-block; white-space:pre; background:linear-gradient(180deg,#fff 0%,#fff 45%,#d9dde1 100%); -webkit-background-clip:text; background-clip:text;
+      color:transparent; padding:.1em .03em .16em; margin:-.1em -.03em -.16em; }
+.shd { background:linear-gradient(180deg, transparent 0px, transparent 1000px, rgba(0,0,0,.5) 1400px, rgba(0,0,0,.62) 1920px); }
+.cap .col { left:70px; right:70px; }
+.cap .w { display:inline-block; white-space:pre; }
+.glp { display:inline-block; margin:14px 0 6px; padding:0 40px 30px; border-radius:999px; background:linear-gradient(160deg,rgba(64,224,208,.55),rgba(11,127,122,.5));
+       backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px); box-shadow:inset 0 2px 0 rgba(255,255,255,.55), inset 0 0 0 2px rgba(255,255,255,.25), 0 20px 40px rgba(0,0,0,.3); }
+.cap .w.wp { background:none; color:#fff; }
+.cap .sub { line-height:.96; text-shadow:none; font-size:66px; white-space:nowrap; }
+.cap .key { line-height:.84; margin-top:-4px; text-shadow:none; white-space:nowrap; }
+.cap .w:not(.wp) { background:linear-gradient(180deg,#ffffff 0%,#ffffff 42%,#c4cacf 100%); -webkit-background-clip:text; background-clip:text; color:transparent;
+          padding:.1em .03em .16em; margin:-.1em -.03em -.16em; }
+.cap .col { filter:drop-shadow(0 3px 0 rgba(0,0,0,.38)) drop-shadow(0 10px 22px rgba(0,0,0,.5)); }
+.sic .spr { filter:drop-shadow(0 10px 18px rgba(0,0,0,.4)); }
+"""
+html = f"""<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=1080,height=1920">
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>{CSS}{HOOK_CSS}</style></head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="{DUR:.3f}" data-width="1080" data-height="1920">
+<video id="a-roll" class="clip" src="{A}base.mp4" muted playsinline data-start="0" data-duration="{DUR:.3f}" data-track-index="0" style="z-index:0"></video>
+{chr(10).join(HTML)}
+</div>
+<script>
+function fit(el, maxw, box) {{
+  const saved = [];
+  for (let n = box; n && n !== document.body; n = n.parentElement) {{ saved.push([n, n.style.display, n.style.visibility, n.style.opacity]); n.style.display = "block"; n.style.opacity = "1"; }}
+  for (let i = 0; i < 4; i++) {{
+    const w = el.offsetWidth;   // ширина по вёрстке, без трансформаций анимаций
+    if (w <= maxw) break;
+    const fs = parseFloat(getComputedStyle(el).fontSize); el.style.fontSize = (fs * maxw / w * .98).toFixed(1) + "px";
+  }}
+  saved.forEach(([n, d, v, o]) => {{ n.style.display = d; n.style.visibility = v; n.style.opacity = o; }});
+}}
+document.querySelectorAll(".cap").forEach(c => c.querySelectorAll(".key, .sub").forEach(el => fit(el, 900, c)));
+document.querySelectorAll(".btc").forEach(c => c.querySelectorAll(".btw").forEach(el => fit(el, 860, c)));
+document.querySelectorAll(".pnlc").forEach(c => c.querySelectorAll(".pl").forEach(el => fit(el, 530, c)));
+const tl = gsap.timeline({{ paused: true }});
+{chr(10).join(JS)}
+tl.set({{}}, {{}}, {DUR:.3f});
+window.__timelines = window.__timelines || {{}};
+window.__timelines["main"] = tl;
+</script>
+</body></html>"""
+(W / "hf/index.html").write_text(html)
+EV = sorted((round(x, 3), n) for x, n in EV)
+json.dump({"dur": DUR, "events": EV}, open(W / "events.json", "w"), ensure_ascii=False, indent=0)
+print("ok:", len(HTML), "клипов,", len(JS), "строк анимации,", len(EV), "звуков")

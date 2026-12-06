@@ -1,0 +1,546 @@
+"""Графика поверх черновика (work/hf/index.html): тёмный титул и текстовая вставка «салатовая дымка».
+Времена — по дорожке Reels1 (= время ролика). Слова появляются ровно на словах дорожки (asr/Reels1.json).
+Запуск: python3 work/build_gfx.py → work/hf/index.html; рендер: cd work/hf && npx hyperframes render"""
+import json, os, pathlib, re, sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WORK = ROOT / "work"
+sys.path.insert(0, str(WORK / "templates"))
+from brand import LIME, LIME_DEEP, INK, GLOW_LIME  # noqa: E402
+sys.path.insert(0, str(WORK / "scenes"))
+from pixel import icon, digit3, pxclip, PX6, blocks, piece  # noqa: E402
+
+DUR = 41.46
+VO = [w for s in json.load(open(WORK / "asr/Reels1.json"))["segments"] for w in s["words"]]
+NOISE = ("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E"
+         "%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='200' height='200' "
+         "filter='url(%23n)' opacity='.18'/%3E%3C/svg%3E\")")
+
+TITLE = (5.95, 10.40)      # «Заметки монтажёра, часть 2, правило трёх секунд»
+FV = json.load(open(WORK / "film_variants.json"))
+VAR = FV[os.environ.get("FILM_VAR", "A")]
+CUT_T, CUT_D = FV["cut"]                 # вырезанная пауза: всё считается по Reels1, в конце времена сдвигаются функцией remap
+remap = lambda x: x if x <= CUT_T else max(CUT_T, x - CUT_D)
+FILM = (10.40, 19.51, VAR["cuts"])       # фильм 1: склейки внутри — таймер считает длину каждого плана
+VIEWER_A = (19.51, 22.62)  # «ведь при такой частоте зритель» (V4a) → «не успевает заскучать» (V4b, с 21.34)
+VIEWER_B = (22.62, 24.70)  # «и остаётся погруженным в историю»
+TEXT_A = (27.45, 31.75)    # «если ты хочешь, чтобы твои рилсы досматривали до конца»
+TEXT_B = (31.75, 34.25)    # «меняя почаще кадры, ракурсы»
+
+
+def t(word, after=0.0):
+    """Начало слова дорожки (первое совпадение после after)."""
+    norm = lambda x: x.strip(" ,.?!-").lower().replace("ё", "е")
+    return next(w["start"] for w in VO if w["start"] >= after - .01 and norm(w["word"]).startswith(norm(word)))
+
+
+def words(text, cls="pw"):
+    return " ".join(f'<span class="{cls}">{w}</span>' for w in text.split())
+
+
+def rise_at(sel, times):
+    """Слова по одному снизу вверх — каждое на своём слове дорожки."""
+    return "\n".join(f'tl.from("{sel}:nth-child({i + 1})",{{opacity:0,y:26,duration:.35,ease:"power3.out"}},{x:.2f});'
+                     for i, x in enumerate(times))
+
+
+def clip(id_, a, b, cls, inner="", track=2):
+    return f'<div class="clip gfx {cls}" id="{id_}" data-start="{a}" data-duration="{round(b - a, 3)}" data-track-index="{track}">{inner}</div>'
+
+
+h, tw = [], []
+tw.append('tl.set("#pbg",{opacity:0},0);')  # полноэкранные фоны скрыты до своего появления
+
+VOX3 = digit3(78).replace('class="vox"', 'class="vox dk"')
+# 1. Титул (выбран T5: композиция T4 на тёмном пиксельном фоне T1): капсула серии, ПРАВИЛО, «3» собирается из кубиков, СЕКУНД
+a, b = TITLE
+h.append(clip("tbg", a, b, "pxbg", '<div class="zoom" style="background-image:url(assets/px_dark.png)"></div>'))
+h.append(clip("title", a, b, "pxs",
+              f'<div class="col" style="top:330px"><div class="pcap lime" id="tlab" style="clip-path:{PX6}">{words("заметки монтажёра #2")}</div>'
+              f'<div class="nf w shw" id="trule" style="font-size:124px;margin-top:80px">{words("Правило")}<span class="sun" data-layout-ignore>Правило</span></div>'
+              f'<div id="tthree" style="margin-top:60px">{VOX3}</div>'
+              f'<div class="nf w shw" id="tsec" style="font-size:124px;margin-top:70px">{words("секунд")}<span class="sun" data-layout-ignore>секунд</span></div></div>'
+              f'<div class="abs" id="tspark" style="left:170px;top:930px">{icon("spark", 12)}</div>'
+              f'<div class="abs" id="tcur" style="left:820px;top:1060px">{icon("cursor", 14, style="filter:drop-shadow(8px 8px 0 rgba(0,0,0,.5))")}</div>'))
+tw.append(f'tl.from("#tbg",{{opacity:0,duration:.25,ease:"power2.out"}},{a});')
+tw.append(f'tl.fromTo("#tbg .zoom",{{scale:1.1}},{{scale:1,duration:{b - a:.2f},ease:"sine.out",immediateRender:false}},{a});')
+# тройка плавно собирается сразу со входа во вставку, иконки появляются вместе с ней; фраза — раньше слов дорожки
+tw.append(f'tl.from("#tthree .vox i",{{opacity:0,scale:.3,y:-50,duration:.55,ease:"power3.out",stagger:.045}},{a + .05:.2f});')
+tw.append(f'tl.fromTo("#tspark",{{scale:0,rotation:0}},{{scale:1,rotation:90,duration:.6,ease:"back.out(2)",immediateRender:false}},{a + .35:.2f});')
+tw.append(f'tl.to("#tspark",{{scale:.6,duration:.4,yoyo:true,repeat:5,ease:"sine.inOut"}},{a + .95:.2f});')
+tw.append(f'tl.from("#tcur",{{x:260,y:220,opacity:0,duration:.7,ease:"power3.out"}},{a + .4:.2f});')
+tw.append(f'tl.fromTo("#tcur",{{scale:1}},{{scale:.82,duration:.1,yoyo:true,repeat:1,ease:"power2.out",immediateRender:false}},{a + 1.15:.2f});')
+tw.append(f'tl.from("#tlab",{{opacity:0,scale:.8,duration:.4,ease:"back.out(1.8)"}},{a + .2:.2f});')
+tw.append(rise_at("#tlab .pw", [a + .3, a + .45, a + .6]))
+tw.append(f'tl.from("#trule .pw",{{opacity:0,y:70,duration:.5,ease:"power3.out"}},{a + .8:.2f});')
+tw.append(f'tl.from("#tsec .pw",{{opacity:0,y:70,duration:.5,ease:"power3.out"}},{a + 1.1:.2f});')
+# солнечный блик проходит по словам (как по красной фразе в прошлом ролике): после появления и ещё раз под конец
+for k, x in enumerate([a + 1.7, a + 3.4]):
+    tw.append(f'tl.fromTo("#title .sun",{{"--sx":"115%"}},{{"--sx":"-15%",duration:.9,ease:"power2.inOut",stagger:.18,immediateRender:{"true" if k == 0 else "false"}}},{x:.2f});')
+tw.append(f'tl.fromTo("#tthree",{{scale:1}},{{scale:1.06,duration:.25,yoyo:true,repeat:1,ease:"power2.out",immediateRender:false}},{t("трёх"):.2f});')  # отклик на «трёх»
+tw.append(f'tl.fromTo("#title",{{scale:1.16}},{{scale:1,duration:{b - a:.2f},ease:"sine.out",transformOrigin:"540px 860px",immediateRender:true}},{a});')  # отдаление всей сцены с первого кадра
+tw.append(f'tl.to("#title",{{opacity:0,filter:"blur(14px)",duration:.25,ease:"power2.in"}},{b - .25:.2f});')
+
+# 1б. Таймер на фильмах: считает длину текущего плана, на склейке сбрасывается, прошлый план уходит капсулой «2.9 с»
+a, b, cuts = FILM
+bounds = [a] + cuts + [b]
+h.append(clip("timer", a, b, "timer",
+              '<div class="tpill" id="tpill"><div class="ring" id="tprg"></div>'
+              '<span class="dig" id="tdig">0.0</span><span class="u">сек</span></div>'
+              '<div class="hist">' + "".join(f'<span class="chip" id="tch{k}">{c - p:.1f} с</span>' for k, (p, c) in enumerate(zip(bounds, cuts))) + '</div>',
+              track=4))
+tw.append(f'tl.from("#tpill",{{opacity:0,y:40,scale:.85,duration:.4,ease:"back.out(1.8)"}},{a + .05:.2f});')
+for k, (p, c) in enumerate(zip(bounds, bounds[1:])):
+    d = c - p
+    tw.append(f'const tm{k}={{v:0}};tl.fromTo(tm{k},{{v:0}},{{v:{d:.2f},duration:{d:.2f},ease:"none",immediateRender:false,'
+              f'onUpdate:()=>{{document.getElementById("tdig").textContent=tm{k}.v.toFixed(1)}}}},{p:.2f});')
+    tw.append(f'tl.fromTo("#tprg",{{"--p":0}},{{"--p":{min(d / 3.5, 1):.3f},duration:{d:.2f},ease:"none",immediateRender:false}},{p:.2f});')
+    if c in cuts:  # склейка: вспышка таймера и капсула с длиной плана
+        tw.append(f'tl.fromTo("#tpill",{{scale:1}},{{scale:1.12,duration:.15,yoyo:true,repeat:1,ease:"power2.out",immediateRender:false}},{c:.2f});')
+        tw.append(f'tl.from("#tch{k}",{{opacity:0,y:-60,scale:.6,duration:.4,ease:"back.out(2)"}},{c:.2f});')
+tw.append(f'tl.to("#timer",{{opacity:0,y:30,duration:.2,ease:"power2.in"}},{b - .2:.2f});')
+
+# 1в. Выбраны V1 и I2 (раунд 2: V4a, V4b, I4): тёмный пиксель → «ЗРИТЕЛЬ» с трясущимся попкорном, из которого сыплются зёрна,
+#     «не успевает ЗАСКУЧАТЬ» (красным) с зевающим смайликом → светлый пиксель «остаётся ПОГРУЖЁННЫМ в историю»
+a, b = VIEWER_A
+h.append(clip("vbg", a, b, "pxbg", '<div class="zoom" style="background-image:url(assets/px_dark.png)"></div>'))
+tw.append(f'tl.from("#vbg",{{opacity:0,duration:.25,ease:"power2.out"}},{a});')
+tw.append(f'tl.fromTo("#vbg .zoom",{{scale:1.1}},{{scale:1,duration:{b - a:.2f},ease:"sine.out",immediateRender:false}},{a});')
+tz, tn = t("зритель"), t("не", 21)
+# попкорн всю вставку: пачка покачивается, зёрна переваливаются через край и падают вниз (за текстом)
+KERN = [(-80, .0), (60, .22), (-20, .41), (110, .63), (-130, .80), (30, 1.02), (-60, 1.21), (140, 1.43), (-100, 1.62),
+        (10, 1.84), (90, 2.05), (-40, 2.24), (120, 2.46), (-150, 2.63)]
+kern = "".join(f'<div class="abs kern" id="kr{k}" style="left:{510 + dx}px;top:470px">{icon("kernel", 9)}</div>' for k, (dx, _) in enumerate(KERN))
+h.append(clip("vpopc", a, b, "pxs", kern + f'<div class="col" style="top:420px"><div id="vpop">{icon("popcorn", 22, style="filter:drop-shadow(14px 14px 0 rgba(0,0,0,.5))")}</div></div>', track=3))
+tw.append(f'tl.from("#vpop",{{opacity:0,scale:.3,y:80,duration:.45,ease:"back.out(2.2)"}},{a + .05:.2f});')
+tw.append(f'tl.fromTo("#vpop",{{rotation:-4}},{{rotation:4,duration:.35,ease:"sine.inOut",yoyo:true,repeat:7,immediateRender:false}},{a + .45:.2f});')
+for k, (dx, dt0) in enumerate(KERN):
+    t0 = a + .4 + dt0
+    tw.append(f'tl.fromTo("#kr{k}",{{y:0,x:0,opacity:0,rotation:0}},{{y:1500,x:{dx * .4:.0f},opacity:1,rotation:{dx * 3},duration:1.5,ease:"power2.in",immediateRender:false}},{t0:.2f});')
+h.append(clip("va", a, tn, "pxs",
+              f'<div class="col" style="top:840px"><div class="sm w8" id="vas">{words("при такой частоте")}</div>'
+              f'<div class="nf w" id="vab1" style="font-size:150px;margin-top:10px">{words("зритель")}</div></div>', track=4))
+tw.append(rise_at("#vas .pw", [t("при", 19), t("такой", 19), t("частоте", 19)]))
+tw.append(f'tl.from("#vab1 .pw",{{opacity:0,y:60,duration:.4,ease:"power3.out"}},{tz:.2f});')
+tw.append(f'tl.to("#va",{{opacity:0,y:-40,filter:"blur(10px)",duration:.18,ease:"power2.in"}},{tn - .18:.2f});')
+h.append(clip("vb2", tn, b, "pxs",
+              f'<div class="col" style="top:840px"><div class="sm w8" id="vbs">{words("не успевает")}</div>'
+              '<div class="nf red" id="vbr" style="font-size:136px;margin-top:10px"><span class="pw">заскучать</span></div></div>', track=4))
+tw.append(f'tl.fromTo("#vpopc, #va, #vb2",{{scale:1}},{{scale:1.1,duration:{b - a:.2f},ease:"sine.inOut",transformOrigin:"540px 860px",immediateRender:false}},{a});')
+tw.append(rise_at("#vbs .pw", [t("не", 21), t("успевает", 21)]))
+tw.append(f'tl.from("#vbr .pw",{{opacity:0,y:60,duration:.4,ease:"power3.out"}},{t("заскучать"):.2f});')
+tw.append(f'tl.to("#vpopc, #vb2",{{opacity:0,filter:"blur(12px)",duration:.2,ease:"power2.in"}},{b - .2:.2f});')
+# 2. Смена A — экран пополам (выбран S2): мой кадр за рулём уменьшается из полного экрана в нижнее окно, сверху на тёмном
+#    пиксельном фоне играет ролик в плеере; весь текст в одной точке посередине экрана. Смена B — светлый фон, кадры/ракурсы.
+a, b = TEXT_A
+SPLIT_T = 27.40
+VID_TAIL = .04   # рендерер держит видео на кадр дольше конца клипа — заканчиваем на кадр раньше, иначе вспышка
+h.append(clip("dbg", SPLIT_T, b, "pxbg", '<div class="zoom" style="background-image:url(assets/px_dark.png)"></div>'))
+tw.append('tl.set("#dbg",{opacity:0},0);')
+tw.append(f'tl.fromTo("#dbg",{{opacity:0}},{{opacity:1,duration:.3,ease:"power1.out"}},{SPLIT_T + .02:.2f});')
+h.append(f'<video id="dsv" class="clip gfx" src="assets/drive_split.mp4" muted playsinline data-start="{SPLIT_T}" data-duration="{b - SPLIT_T - VID_TAIL:.2f}" '
+         f'data-track-index="4" style="left:0;top:0;width:1080px;height:1920px;object-fit:cover;z-index:16"></video>')
+# старт совпадает с зумом предыдущего кадра (1.33 вокруг лица), дальше плавно в окно 1000×700 у низа экрана
+tw.append(f'tl.set("#dsv",{{transformOrigin:"390px 840px",scale:1.33}},{SPLIT_T});')
+tw.append(f'tl.to("#dsv",{{scale:1,y:650,duration:.65,ease:"power3.inOut"}},{SPLIT_T + .03:.2f});')
+# окно — тёмный фон с вырезом поверх видео: clip-path рендерер к видео не применяет (на снимках он есть, в файле — нет)
+HOLE = ("M0 0H1080V1920H0Z M80 1180H1000A40 40 0 0 1 1040 1220V1840A40 40 0 0 1 1000 1880H80A40 40 0 0 1 40 1840V1220A40 40 0 0 1 80 1180Z")
+MASK = f"url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1080' height='1920'%3E%3Cpath fill-rule='evenodd' d='{HOLE}'/%3E%3C/svg%3E&quot;)"
+h.append(clip("dmask", SPLIT_T, b, "dmask", f'<div class="mk" style="-webkit-mask-image:{MASK};mask-image:{MASK}"></div>', track=5))
+tw.append('tl.set("#dmask",{opacity:0},0);')
+tw.append(f'tl.fromTo("#dmask",{{opacity:0}},{{opacity:1,duration:.5,ease:"power2.inOut"}},{SPLIT_T + .2:.2f});')
+WX, WY, WW, WH = 270, 170, 540, 924       # плеер в координатах полного размера, уменьшается до .68 вокруг верхней середины
+PS = .68
+h.append(f'<video id="dvid" class="clip gfx" src="assets/mirror_play.mp4" muted playsinline data-start="{a}" data-duration="{b - a - VID_TAIL:.2f}" '
+         f'data-track-index="5" style="left:{WX}px;top:{WY}px;width:{WW}px;height:{WH}px;object-fit:cover;z-index:17;border-radius:38px"></video>')
+TXT_Y = 880                               # единственная точка текста — середина экрана, между плеером и окном
+h.append(clip("pa", a, b, "pxs top",
+              f'<div class="win2" id="dwin" style="left:{WX}px;top:{WY}px;width:{WW}px;height:{WH}px"></div>'
+              f'<div class="sm w swapt" id="das1" style="top:{TXT_Y + 40}px">{words("если ты хочешь,")}</div>'
+              f'<div class="sm w swapt" id="das2" style="top:{TXT_Y + 40}px">{words("чтобы твои рилсы")}</div>'
+              f'<div class="nf w swapt" id="dbig" style="font-size:96px;top:{TXT_Y + 8}px"><span class="pw">досматривали</span></div>'
+              f'<div class="pcap lime abs" id="dlab" style="clip-path:{PX6};left:50%;top:{TXT_Y + 116}px;transform:translateX(-50%)">{words("до конца")}</div>'
+              '<div class="abs" id="dgnd" style="left:0;right:0;top:860px;height:4px;background:rgba(255,255,255,.16)"></div>'
+              f'<div class="abs" id="dino" style="left:0;top:746px;opacity:.6">{icon("dino0", 6, cls="pxi d0", pal={"D": "#9a9b94"})}'
+              f'{icon("dino1", 6, cls="pxi d1", pal={"D": "#9a9b94"})}</div>', track=3))
+PLAY = '<svg viewBox="0 0 24 24"><rect x="5.5" y="4" width="4.5" height="16" rx="1.6" fill="#fff"/><rect x="14" y="4" width="4.5" height="16" rx="1.6" fill="#fff"/></svg>'
+h.append(clip("pctl", a, b, "pxs ctlz",
+              f'<div class="lg pillw" style="left:{WX + 22}px;top:{WY + 22}px"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>'
+              f'<div class="lg pillt" style="left:{WX + WW / 2}px;top:{WY + 22}px">мой рилс.mp4</div>'
+              f'<div class="row" id="dbtns" style="position:absolute;left:{WX}px;width:{WW}px;top:{WY + WH - 250}px;justify-content:center;gap:26px">'
+              '<div class="lg btn sm2"><svg viewBox="0 0 24 24"><path d="M11 5v14l-9-7zM22 5v14l-9-7z" fill="#fff"/></svg></div>'
+              f'<div class="lg btn big2" id="dpp">{PLAY}</div>'
+              '<div class="lg btn sm2"><svg viewBox="0 0 24 24"><path d="M2 5v14l9-7zM13 5v14l9-7z" fill="#fff"/></svg></div></div>'
+              f'<div class="lg scrubw" style="left:{WX + 22}px;top:{WY + WH - 110}px;width:{WW - 44}px">'
+              '<div class="scrub"><i id="dfill"></i><b id="dknob"></b></div>'
+              '<div class="row tm"><span id="dcur_t">0:00</span><span id="dleft_t">−0:41</span></div></div>', track=6))
+tw.append(f'tl.set("#dvid, #dwin",{{scale:{PS},transformOrigin:"{WW / 2}px 0px"}},0);')
+tw.append(f'tl.set("#pctl",{{scale:{PS},transformOrigin:"540px {WY}px"}},0);')
+SPLIT_DONE = SPLIT_T + .72                # разделение экрана закончено — только теперь плавно появляется плеер
+tw.append('tl.set("#dvid, #dwin, #pctl, #dgnd, #dino",{opacity:0},0);')   # скрыты с самого начала, иначе видны до своего появления
+tw.append(f'tl.fromTo("#dvid, #dwin, #pctl",{{opacity:0,y:40}},{{opacity:1,y:0,duration:.7,ease:"power2.out",immediateRender:false}},{SPLIT_DONE:.2f});')
+tw.append(f'tl.fromTo("#dgnd",{{opacity:0}},{{opacity:1,duration:.4,immediateRender:false}},{SPLIT_DONE:.2f});')
+tw.append(f'tl.fromTo("#dino",{{opacity:0}},{{opacity:.6,duration:.4,immediateRender:false}},{SPLIT_DONE:.2f});')
+tw.append(f'tl.fromTo("#dpp",{{scale:1}},{{scale:.86,duration:.12,yoyo:true,repeat:1,ease:"power2.out",immediateRender:false}},{SPLIT_DONE + .75:.2f});')
+tw.append(rise_at("#das1 .pw", [SPLIT_DONE, SPLIT_DONE + .1, max(t("хочешь", 27), SPLIT_DONE + .2)]))   # не на лице: слова — когда кадр уже внизу
+tw.append(f'tl.to("#das1",{{opacity:0,y:-30,duration:.18}},{t("чтобы", 27) - .15:.2f});')
+tw.append(rise_at("#das2 .pw", [t("чтобы", 27), t("твои", 27), t("рилсы", 27)]))
+tdo, tend = t("досматривали"), t("конца", 30)
+tw.append(f'tl.to("#das2",{{opacity:0,y:-30,duration:.18}},{tdo - .15:.2f});')
+tw.append(f'tl.from("#dbig .pw",{{opacity:0,y:60,duration:.45,ease:"power3.out"}},{tdo:.2f});')
+p0, p1 = SPLIT_DONE + .8, tend + .3
+SW = WW - 44 - 48
+tw.append(f'tl.fromTo("#dfill",{{scaleX:0}},{{scaleX:1,duration:{p1 - p0:.2f},ease:"power1.in",immediateRender:false}},{p0:.2f});')
+tw.append(f'tl.fromTo("#dknob",{{x:0}},{{x:{SW},duration:{p1 - p0:.2f},ease:"power1.in",immediateRender:false}},{p0:.2f});')
+tw.append(f'const dt={{v:0}};tl.fromTo(dt,{{v:0}},{{v:41,duration:{p1 - p0:.2f},ease:"power1.in",immediateRender:false,onUpdate:()=>{{'
+          f'const c=Math.round(dt.v),l=41-c;document.getElementById("dcur_t").textContent="0:"+String(c).padStart(2,"0");'
+          f'document.getElementById("dleft_t").textContent="−0:"+String(l).padStart(2,"0")}}}},{p0:.2f});')
+tw.append(f'tl.from("#dlab",{{opacity:0,scale:.6,duration:.45,ease:"back.out(2.2)"}},{t("до", 30):.2f});')
+tw.append(f'tl.fromTo("#dino",{{x:-200}},{{x:1200,duration:{b - a:.2f},ease:"none",immediateRender:false}},{a:.2f});')
+for k in range(int((b - a) / .12)):
+    tw.append(f'tl.set("#dino .d1",{{opacity:{k % 2}}},{a + k * .12:.2f});')
+
+a, b = TEXT_B
+h.append(clip("pbg", a, b, "pxbg lt", '<div class="zoom" style="background-image:url(assets/px_light.png)"></div>'))
+tw.append(f'tl.fromTo("#pbg",{{opacity:0,scale:1.06}},{{opacity:1,scale:1,duration:.28,ease:"power2.out"}},{a});')
+tw.append(f'tl.fromTo("#pbg .zoom",{{scale:1.06}},{{scale:1,duration:{b - a:.2f},ease:"sine.out",immediateRender:false}},{a});')
+
+#   B: «меняй почаще» + КАДРЫ (три карточки-кадра веером) → РАКУРСЫ (карточки поворачиваются под разными углами)
+a, b = TEXT_B
+CARD_LABELS = ["Крупный план", "Дальний план", "Крупный план<br><small>ракурс +30°</small>"]   # все три кадра — из одного фильма (фильм 3)
+cards = "".join(f'<div class="card" id="cd{k}"><img src="assets/th{k + 1}.jpg" alt="" /><div class="cap">{lab}</div></div>'
+                for k, lab in enumerate(CARD_LABELS))
+h.append(clip("pb", a, b, "paper",
+              f'<div class="box"><div class="sub" id="pbs">{words("меняя почаще")}</div>'
+              f'<div class="swap"><div class="num" id="pbk">{words("кадры")}</div><div class="num" id="pbr">{words("ракурсы")}</div></div>'
+              f'<div class="cards">{cards}</div></div>', track=3))
+tw.append(rise_at("#pbs .pw", [t("меняя"), t("почаще")]))
+tk, tr = t("кадры", 32), t("ракурсы")
+tw.append(f'tl.from("#pbk .pw",{{opacity:0,y:60,duration:.4,ease:"power3.out"}},{tk:.2f});')
+for k, (x, r) in enumerate([(-318, -6), (0, 0), (318, 6)]):
+    tw.append(f'tl.from("#cd{k}",{{opacity:0,y:120,scale:.6,duration:.45,ease:"back.out(1.8)"}},{tk + .08 * k:.2f});')
+    tw.append(f'tl.set("#cd{k}",{{x:{x},rotation:{r}}},{a});')
+tw.append(f'tl.to("#pbk",{{opacity:0,y:-50,filter:"blur(10px)",duration:.22,ease:"power2.in"}},{tr - .2:.2f});')
+tw.append(f'tl.from("#pbr .pw",{{opacity:0,y:60,duration:.4,ease:"power3.out"}},{tr:.2f});')
+for k, (r, ry) in enumerate([(-12, 18), (4, -16), (14, 18)]):         # ракурсы: лёгкий поворот, подписи остаются читаемыми
+    tw.append(f'tl.to("#cd{k}",{{rotation:{r},rotationY:{ry},scale:1.04,duration:.5,ease:"back.out(1.6)"}},{tr + .05 * k:.2f});')
+
+# 2б. «Чередуя планы» (выбран P2): три карточки с видео одного фильма стоят сразу, без анимации; подписи планов
+CARDS = (34.25, 35.60)
+a, b = CARDS
+h.append(clip("cbg", a, b, "pxbg", '<div class="zoom" style="background-image:url(assets/px_dark.png)"></div>'))
+tw.append('tl.set("#cbg",{opacity:0},0);')
+tw.append(f'tl.set("#cbg",{{opacity:1}},{a});')
+for k, (src, y, lab) in enumerate([("card_cu", 120, "крупный"), ("card_wide", 700, "дальний"), ("card_mid", 1280, "средний · ракурс +30°")]):
+    h.append(f'<video id="cv{k}" class="clip gfx" src="assets/{src}.mp4" muted playsinline data-start="{a}" data-duration="{b - a - VID_TAIL:.2f}" data-track-index="{5 + k}" '
+             f'style="left:60px;top:{y}px;width:960px;height:520px;object-fit:cover;z-index:17;border-radius:34px"></video>')
+    h.append(clip(f"ctg{k}", a, b, "pxs top", f'<div class="pcap lime abs tg" style="clip-path:{PX6};left:90px;top:{y + 30}px">{lab}</div>', track=8))
+
+# 3. Субтитры — по брендбуку: SF Pro 58 px белым, акцент NeutralFace салатовым со свечением (≥2× мелкого),
+#    верх блока на 860 px, всё по центру, слова поднимаются по одному; акцент не в каждой фразе. Анимации акцента:
+#    A — буквы из-под маски, B — фокус из размытия, C — буквы слетаются, W — слова по одному.
+def vo_seq(text, after):
+    """Слова фразы → время каждого слова дорожки по порядку, начиная с after."""
+    out, cur = [], after - .01
+    for w in text.split():
+        x = t(w.strip(",.").lower(), cur)
+        out.append((w, x)); cur = x + .01
+    return out
+
+
+CAPS = [  # (начало, конец, мелкие строки, акцент: (строки, анимация) или None) — только где нет графических вставок
+    (0.00, 2.42, ["я был"], (["в шоке"], "A")),
+    (2.42, 4.44, ["когда узнал,", "что это правило"], None),
+    (4.44, 5.95, ["реально работает"], None),
+    (10.40, 11.86, ["все мы смотрим кино,"], None),
+    (11.86, 13.78, ["но замечал ли ты"], (["одну", "фишку"], "W")),
+    (13.78, 15.82, ["кадры в фильмах", "меняются каждые"], None),
+    (15.82, 17.38, [], (["3–5", "секунд"], "A")),
+    (17.38, 19.51, ["и это сделано", "не случайно"], None),
+    (22.62, 23.98, ["и остаётся", "погружённым"], None),
+    (23.98, 24.70, [], (["в историю"], "C")),
+    (24.70, 27.10, ["тот же принцип работает"], (["в рилс"], "B")),
+    (27.10, 27.45, ["поэтому"], None),
+    (34.25, 35.60, ["чередуя"], (["планы"], "W")),
+    (35.60, 37.40, ["это реально"], (["работает"], "A")),
+    (37.40, 38.96, ["подписывайся", "на канал"], None),
+    (38.96, DUR, ["здесь всё о"], (["монтаже", "рилс"], "W")),
+]
+SPEAKER = [(0.00, 5.95), (24.70, 27.45), (35.60, DUR)]   # кадры со спикером: субтитры ниже + затемнение снизу
+for k, (a, b) in enumerate(SPEAKER):
+    h.append(clip(f"shade{k}", a, b, "shade", '<div class="shg"></div>', track=8))
+    tw.append(f'tl.from("#shade{k}",{{opacity:0,duration:.2,ease:"power1.out"}},{a:.2f});')
+
+
+ACC = "drop-shadow(0 4px 0 rgba(14,15,11,.55)) drop-shadow(0 12px 24px rgba(0,0,0,.45))"   # выбран C4: градиент + объёмная тень
+
+
+def accent_fs(lines):
+    return int(max(116, min(150, 840 / (.74 * max(len(x) for x in lines)))))
+
+
+for i, (a, b, rows, acc) in enumerate(CAPS):
+    film = FILM[0] - .01 <= a < FILM[1]    # на фильме субтитры снизу, под героями; акцент компактнее — в пределах безопасной зоны
+    seq = vo_seq(" ".join(rows), a) if rows else []
+    k, small = 0, []
+    for row in rows:
+        n = len(row.split())
+        small.append(" ".join(f'<span class="w" id="c{i}w{k + m}">{w}</span>' for m, (w, _) in enumerate(seq[k:k + n])))
+        k += n
+    html_s = f'<div class="s">{"<br>".join(small)}</div>' if rows else ""
+    html_a = ""
+    if acc:
+        lines, anim = acc
+        ta = t("три", a) if lines[0] == "3–5" else vo_seq(" ".join(lines), seq[-1][1] + .01 if seq else a)[0][1]
+        body = "".join(f'<div class="bl{" mask" if anim == "A" else ""}" id="c{i}l{n}"{" data-layout-ignore" if anim == "A" else ""}><span class="at">'
+                       + " ".join('<span class="wd">' + "".join(f'<span class="ch">{c}</span>' for c in w) + "</span>" for w in line.split())
+                       + "</span></div>" for n, line in enumerate(lines))
+        html_a = f'<div class="b" id="c{i}a" style="font-size:{118 if film else accent_fs(lines)}px">{body}</div>'
+        if anim == "A":
+            tw.append(f'tl.from("#c{i}a .ch",{{yPercent:160,duration:.55,ease:"power4.out",stagger:.025}},{ta:.2f});')
+        elif anim == "B":
+            tw.append(f'tl.fromTo("#c{i}a",{{opacity:0,scale:1.12,filter:"blur(18px) {ACC}"}},{{opacity:1,scale:1,filter:"blur(0px) {ACC}",duration:.55,ease:"power3.out"}},{ta:.2f});')
+        elif anim == "W":
+            tw.append(f'tl.from("#c{i}a .wd",{{opacity:0,y:90,duration:.45,ease:"power3.out",stagger:.16}},{ta:.2f});')
+        else:
+            tw += [f'tl.from("#c{i}l{n} .ch",{{opacity:0,x:(k,e,arr)=>(k-(arr.length-1)/2)*38,duration:.7,ease:"expo.out"}},{ta:.2f});' for n in range(len(lines))]
+    low = any(sa - .01 <= a < sb for sa, sb in SPEAKER)   # на кадрах со спикером — на уровне груди, не на лице
+    over = abs(a - CARDS[0]) < .01                         # поверх карточек планов
+    h.append(f'<div class="clip cap{" low" if low else ""}{" over" if over else ""}{" flm" if film else ""}" id="c{i}" data-start="{a}" data-duration="{b - a:.2f}" data-track-index="7">{html_s}{html_a}</div>')
+    for m, (_, x) in enumerate(seq):
+        tw.append(f'tl.from("#c{i}w{m}",{{opacity:0,y:26,duration:.35,ease:"power3.out"}},{max(x, a):.2f});')
+    if b - a > .8 and b < DUR - .01:
+        tw.append(f'tl.to("#c{i}",{{opacity:0,y:-10,filter:"blur(8px)",duration:.16,ease:"power2.in"}},{b - .16:.2f});')
+
+# 4. Зумы на кадрах со спикером (по правилу: общий 100% / крупный ~130%, плавный наезд после смены; точка — центр лица, Vision)
+ZOOM = [  # (с, по, точка лица x y, [(время, масштаб, длительность)])
+    (0.00, 5.95, (480, 810), [(0.0, 1.0, 0), (0.3, 1.05, 2.0), (2.42, 1.3, 1.2), (4.44, 1.0, 0), (4.5, 1.08, 1.4)]),
+    (24.70, 27.45, (390, 840), [(24.70, 1.26, 0), (24.75, 1.33, 2.6)]),   # конец — 1.33, с него продолжает клип экрана пополам
+    (35.60, 37.40, (420, 860), [(35.60, 1.0, 0), (35.65, 1.05, 1.7)]),
+    (37.40, DUR, (330, 860), [(37.40, 1.0, 0), (37.55, 1.3, 1.3), (t("монтаже"), 1.38, .35)]),
+]
+for a, b, (ox, oy), steps in ZOOM:
+    tw.append(f'tl.set("#a-roll",{{transformOrigin:"{ox}px {oy}px"}},{a:.2f});')
+    for x, sc, d in steps:
+        tw.append(f'tl.set("#a-roll",{{scale:{sc}}},{x:.2f});' if d == 0 else
+                  f'tl.to("#a-roll",{{scale:{sc},duration:{d},ease:"power3.inOut"}},{x:.2f});')
+    tw.append(f'tl.set("#a-roll",{{scale:1}},{b:.2f});')
+
+# 4б. Медленное движение на вставках до 24.7 с: кадр и субтитры масштабируются вместе (центр кадра), направление чередуется
+c1, c2 = FILM[2]
+STAGE = [(10.40, c1, 1.14, 1.0), (c1, c2, 1.0, 1.14), (c2, 19.51, 1.14, 1.0), (22.62, 23.95, 1.0, 1.14), (23.95, 24.70, 1.0, 1.14)]
+for a, b, s0, s1 in STAGE:
+    caps = ", ".join(f"#c{i}" for i, c in enumerate(CAPS) if c[0] < b - .01 and c[1] > a + .01)
+    tw.append(f'tl.set("#a-roll",{{transformOrigin:"540px 960px"}},{a:.2f});')
+    tw.append(f'tl.fromTo("#a-roll",{{scale:{s0}}},{{scale:{s1},duration:{b - a:.2f},ease:"sine.inOut",immediateRender:false}},{a:.2f});')
+    tw.append(f'tl.fromTo("{caps}",{{scale:{s0}}},{{scale:{s1},duration:{b - a:.2f},ease:"sine.inOut",transformOrigin:"420px 100px",immediateRender:false}},{a:.2f});')
+tw.append('tl.set("#a-roll",{scale:1},19.51);')
+
+# 5. Вспышки на стыках — всего 4 на ролик: зеркало → титул, титул → фильм, сфера → кадр за рулём, карточки → «это реально работает»
+FLASHES = [TITLE[0], TITLE[1], 24.70, CARDS[1]]
+h.append(clip("flash", 0, DUR, "flash", track=9))
+tw.append('tl.set("#flash",{opacity:0},0);')
+for x in FLASHES:
+    tw.append(f'tl.fromTo("#flash",{{opacity:.95}},{{opacity:0,duration:.27,ease:"power2.out",immediateRender:false}},{x - .03:.2f});')
+
+PIXELIFY = (WORK / "hf/fonts/pixelify.css").read_text().replace("src: url(", "src: url(fonts/")
+css = f"""
+{PIXELIFY}
+      .pxbg {{ inset: 0; z-index: 15; overflow: hidden; background: {INK}; }}
+      .pxbg.lt {{ background: #f2f3ec; }}
+      .pxbg .zoom {{ background-size: 1080px 1920px; image-rendering: pixelated; }}
+      .pxs {{ inset: 0; z-index: 16; }}
+      .pxs .col {{ position: absolute; left: 90px; right: 90px; display: flex; flex-direction: column; align-items: center; text-align: center; }}
+      .abs {{ position: absolute; }}
+      .row {{ display: flex; align-items: center; }}
+      .nf {{ font-family: Neutral; text-transform: uppercase; line-height: 1; white-space: nowrap; }}
+      .pix {{ font-family: "Pixelify Sans"; font-weight: 700; line-height: 1; }}
+      .sm {{ font: 500 58px/1.1 SFPro; letter-spacing: -.5px; }}
+      .w {{ color: #fff; }} .w8 {{ color: rgba(255,255,255,.82); }} .ink {{ color: {INK}; }}
+      .red {{ color: #FF3B3B; filter: drop-shadow(0 0 10px rgba(255,59,59,.55)) drop-shadow(0 5px 0 rgba(0,0,0,.4)); }}
+      /* плашки одинаковые во всём ролике: пиксельные углы; на тёмном — салатовая, на светлом — тёмная с салатовым текстом */
+      .pcap {{ font: 500 50px SFPro; padding: 14px 38px; letter-spacing: -.3px; white-space: nowrap; }}
+      .pcap.lime {{ background: {LIME}; color: {INK}; }} .pcap.ink {{ background: {INK}; color: {LIME}; }}
+      .pxi {{ display: block; image-rendering: pixelated; }}
+      .blk2 {{ position: absolute; display: block; }}
+      .vox {{ position: relative; }} .vox.dk {{ filter: drop-shadow(16px 16px 0 rgba(0,0,0,.5)); }}
+      .vox i {{ position: absolute; background: {LIME}; box-shadow: inset 0 -12px 0 {LIME_DEEP}, inset -12px 0 0 #bfe830, inset 0 0 0 3px rgba(14,15,11,.35); }}
+      .yawn {{ position: relative; }} .yawn .y1 {{ position: absolute; left: 0; top: 0; }}
+      .zz {{ font-size: 64px; color: rgba(255,255,255,.55); }}
+      #dino .d1 {{ position: absolute; left: 0; top: 0; opacity: 0; }}
+      .swapt {{ position: absolute; left: 90px; right: 90px; top: 270px; text-align: center; }}
+      /* солнечный блик: копия слова поверх, тёплый светлый градиент бежит по буквам */
+      .shw {{ position: relative; }}
+      .sun {{ position: absolute; inset: 0; color: transparent; white-space: nowrap; --sx: 115%; pointer-events: none;
+              background: linear-gradient(105deg, transparent 40%, rgba(255,246,214,.95) 50%, transparent 60%) var(--sx) 0 / 300% 100% no-repeat;
+              -webkit-background-clip: text; background-clip: text; }}
+      /* «жидкое стекло» Apple: почти прозрачное, сильно размывает и насыщает то, что под ним, светлый ободок и блики по краям */
+      .lg {{ position: absolute; background: linear-gradient(160deg, rgba(255,255,255,.2), rgba(40,40,46,.16) 45%, rgba(255,255,255,.1));
+             backdrop-filter: blur(8px) saturate(2) brightness(.92); -webkit-backdrop-filter: blur(8px) saturate(2) brightness(.92);
+             box-shadow: inset 0 1.5px 1px rgba(255,255,255,.9), inset 0 -1px 1px rgba(255,255,255,.4), inset 1px 0 1px rgba(255,255,255,.35),
+                         inset -1px 0 1px rgba(255,255,255,.25), inset 0 0 22px rgba(255,255,255,.18), 0 12px 30px rgba(0,0,0,.22); }}
+      .lg.btn {{ position: relative; border-radius: 50%; display: grid; place-items: center; }}
+      .lg.sm2 {{ width: 74px; height: 74px; }} .lg.sm2 svg {{ width: 30px; }}
+      .lg.big2 {{ width: 104px; height: 104px; }} .lg.big2 svg {{ width: 44px; }}
+      .pillw {{ display: flex; gap: 9px; padding: 12px 16px; border-radius: 22px; }} .pillw i {{ width: 15px; height: 15px; border-radius: 50%; }}
+      .pillt {{ transform: translateX(-50%); padding: 9px 20px; border-radius: 22px; font: 500 21px SFPro; color: #fff; white-space: nowrap;
+                text-shadow: 0 1px 3px rgba(0,0,0,.35); }}
+      .scrubw {{ padding: 20px 24px 14px; border-radius: 32px; }}
+      .win2 {{ position: absolute; border-radius: 38px; box-shadow: 0 34px 70px rgba(0,0,0,.28), inset 0 0 0 1.5px rgba(255,255,255,.55); }}
+      .cap {{ position: absolute; z-index: 10; left: 120px; right: 120px; top: 860px; display: flex; flex-direction: column; align-items: center; text-align: center; }}
+      .cap.low {{ top: 1130px; }}
+      .cap.flm {{ top: 1210px; }}
+      /* мягкое затемнение снизу под субтитрами на кадрах со спикером */
+      .shade {{ inset: 0; z-index: 9; }}
+      .shade .shg {{ position: absolute; left: 0; right: 0; top: 920px; height: 1000px;
+                     background: linear-gradient(to top, rgba(0,0,0,.62) 0%, rgba(0,0,0,.38) 38%, rgba(0,0,0,0) 100%); }}
+      .cap .s {{ font: 500 58px/1.1 SFPro; color: #fff; letter-spacing: -.5px; text-shadow: 0 3px 14px rgba(0,0,0,.65); margin-bottom: 4px; }}
+      .cap .w, .cap .wd, .cap .ch {{ display: inline-block; }}
+      .cap .ch {{ background: linear-gradient(180deg, #F1FFB0 0%, {LIME} 45%, {LIME_DEEP} 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }}
+      .cap.over {{ z-index: 20; top: 1010px; }}   /* под сидящим человеком в карточке дальнего плана */
+      .tg {{ font-size: 34px; padding: 8px 22px; }}
+      .cap .b {{ font-family: Neutral; line-height: .95; text-transform: uppercase; white-space: nowrap; color: {LIME}; filter: {ACC};
+                 display: flex; flex-direction: column; align-items: center; }}
+      .cap .mask {{ overflow: hidden; padding: .16em .04em .04em; margin-top: -.16em; }}
+      .dmask {{ inset: 0; z-index: 16; }}
+      .dmask .mk {{ position: absolute; inset: 0; background: {INK} url(assets/px_dark.png) 0 0 / 1080px 1920px; image-rendering: pixelated;
+                    -webkit-mask-size: 1080px 1920px; mask-size: 1080px 1920px; }}
+      .flash {{ inset: 0; z-index: 30; background: #fff; opacity: 0; }}
+      .pxs.top {{ z-index: 18; }} .pxs.ctlz {{ z-index: 19; }}
+      /* окно прозрачное внутри — под ним играет видео (#dvid, z 17); видна только полоса заголовка и тень */
+      .mac {{ position: absolute; border-radius: 22px; overflow: hidden; box-shadow: 0 30px 60px rgba(0,0,0,.25); }}
+      .mac .mbar {{ height: 44px; display: flex; align-items: center; gap: 9px; padding: 0 18px; background: linear-gradient(#3b3b3e, #2a2a2c); }}
+      .mac .mbar i {{ width: 14px; height: 14px; border-radius: 50%; }} .mac .mbar span {{ margin-left: 14px; font: 500 20px SFPro; color: #c8c8cc; }}
+      .ctl {{ position: absolute; padding: 22px 26px 16px; border-radius: 30px; background: rgba(40,40,44,.38);
+              backdrop-filter: blur(20px) saturate(1.6); box-shadow: inset 0 1px 0 rgba(255,255,255,.4), inset 0 0 0 1px rgba(255,255,255,.18); }}
+      .scrub {{ position: relative; margin-top: 6px; height: 8px; border-radius: 4px; background: rgba(255,255,255,.3); }}
+      .scrub i {{ position: absolute; inset: 0; border-radius: 4px; background: #fff; transform-origin: 0 50%; }}
+      .scrub b {{ position: absolute; top: -8px; left: 0; width: 24px; height: 24px; margin-left: -12px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); }}
+      .tm {{ justify-content: space-between; margin-top: 10px; font: 500 22px SFPro; color: rgba(255,255,255,.85); }}
+      @font-face {{ font-family: SFPro; src: url(fonts/SFProText-Medium.ttf); }}
+      @font-face {{ font-family: Neutral; src: url(fonts/NeutralFace-Bold.otf); }}
+      .gfx {{ position: absolute; pointer-events: none; }}
+      .pw {{ display: inline-block; }}
+      .zoom {{ position: absolute; inset: 0; }}
+      .blob {{ position: absolute; border-radius: 50%; filter: blur(60px); }}
+      .noise {{ position: absolute; inset: 0; background: {NOISE}; }}
+      /* тёмный титул: почти чёрный фон, едва заметные салатовые пятна, зерно */
+      .tbg {{ inset: 0; z-index: 15; background: {INK}; overflow: hidden; }}
+      .tbg .b1 {{ width: 820px; height: 820px; left: -260px; top: 140px; background: rgba(215,255,58,.13); }}
+      .tbg .b2 {{ width: 760px; height: 760px; right: -260px; bottom: 120px; background: rgba(166,212,26,.10); }}
+      .tbg .noise {{ mix-blend-mode: screen; opacity: .5; }}
+      .title {{ inset: 0; z-index: 16; }}
+      .title .box {{ position: absolute; left: 0; right: 0; top: 560px; display: flex; flex-direction: column; align-items: center; }}
+      .title .lab {{ font: 500 48px SFPro; color: {INK}; background: {LIME}; padding: 10px 34px; border-radius: 44px; letter-spacing: -.5px; }}
+      .title .part {{ margin-top: 22px; font: 500 58px SFPro; color: rgba(255,255,255,.75); letter-spacing: -.5px; }}
+      .title .two {{ color: {LIME}; }}
+      .title .big {{ font: 700 118px/1 Neutral; color: #fff; text-transform: uppercase; letter-spacing: 1px; }}
+      .title #trule {{ margin-top: 70px; }}
+      .three {{ position: relative; width: 520px; height: 520px; margin: -30px 0 -40px; display: grid; place-items: center; }}
+      .three svg {{ position: absolute; inset: 0; width: 520px; height: 520px; overflow: visible; }}
+      .three .arc {{ fill: none; stroke: {LIME}; stroke-width: 14; stroke-linecap: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; }}
+      .three .arc {{ filter: drop-shadow(0 0 14px rgba(215,255,58,.6)); }}
+      .three .n {{ font: 700 360px/1 Neutral; color: {LIME}; filter: {GLOW_LIME}; margin-top: 30px; }}
+      /* светлая вставка «салатовая дымка» */
+      .pbg {{ inset: 0; z-index: 15; background: #f7f8f2; overflow: hidden; }}
+      .pbg .b1 {{ width: 760px; height: 760px; left: -180px; top: 180px; background: rgba(215,255,58,.6); }}
+      .pbg .b2 {{ width: 820px; height: 820px; right: -240px; bottom: 140px; background: rgba(166,212,26,.5); }}
+      .pbg .noise {{ mix-blend-mode: multiply; }}
+      .paper {{ inset: 0; z-index: 16; }}
+      .paper .box {{ position: absolute; left: 90px; right: 90px; top: 600px; display: flex; flex-direction: column; align-items: center; }}
+      .paper .sub {{ font: 500 58px/1.15 SFPro; color: {INK}; letter-spacing: -.5px; text-align: center; }}
+      .paper .num {{ margin-top: 26px; font: 700 104px/1 Neutral; text-transform: uppercase; white-space: nowrap; color: {INK};
+                     filter: drop-shadow(0 18px 26px rgba(0,0,0,.16)); }}
+      .paper .lab {{ margin-top: 34px; font: 500 52px SFPro; color: {INK}; background: {LIME}; padding: 10px 36px; border-radius: 44px; letter-spacing: -.5px;
+                     box-shadow: 0 14px 30px rgba(120,160,0,.3); }}
+      .bar {{ position: relative; margin-top: 60px; width: 760px; height: 26px; border-radius: 13px; background: rgba(14,15,11,.12); }}
+      .bar i {{ position: absolute; inset: 0; border-radius: 13px; background: linear-gradient(90deg, {LIME_DEEP}, {LIME}); transform-origin: 0 50%; }}
+      .bar b {{ position: absolute; left: -20px; top: -7px; width: 40px; height: 40px; border-radius: 50%; background: #fff;
+                box-shadow: 0 4px 14px rgba(0,0,0,.25), 0 0 0 6px rgba(215,255,58,.6); }}
+      .pct {{ margin-top: 24px; font: 700 96px/1 Neutral; color: rgba(14,15,11,.8); font-variant-numeric: tabular-nums; }}
+      .swap {{ position: relative; height: 130px; width: 100%; }}
+      .swap .num {{ position: absolute; left: 0; right: 0; text-align: center; }}
+      .cards {{ position: relative; margin-top: 70px; width: 300px; height: 400px; perspective: 1200px; }}
+      /* таймер длины плана на фильмах: стекло, кольцо, цифры; прошлые планы складываются капсулами */
+      .timer {{ left: 0; right: 0; top: 400px; z-index: 12; display: flex; flex-direction: column; align-items: center; gap: 22px; }}
+      .tpill {{ position: relative; display: flex; align-items: center; gap: 22px; padding: 18px 38px 18px 22px; border-radius: 70px;
+                background: rgba(14,15,11,.55); backdrop-filter: blur(18px) saturate(1.4);
+                box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.18), 0 18px 40px rgba(0,0,0,.35); }}
+      /* кольцо — conic-gradient по переменной --p (доля 3.5 с), вырезанное радиальной маской */
+      .ring {{ --p: 0; width: 88px; height: 88px; border-radius: 50%;
+               background: conic-gradient({LIME} calc(var(--p) * 1turn), rgba(255,255,255,.18) 0);
+               -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 10px), #000 calc(100% - 9px));
+               mask: radial-gradient(farthest-side, transparent calc(100% - 10px), #000 calc(100% - 9px)); }}
+      .tpill .dig {{ font: 700 96px/1 Neutral; color: #fff; font-variant-numeric: tabular-nums; min-width: 190px; text-align: right; }}
+      .tpill .u {{ font: 500 48px SFPro; color: rgba(255,255,255,.75); }}
+      .hist {{ display: flex; gap: 14px; height: 64px; }}
+      .chip {{ opacity: .62; font: 500 40px SFPro; color: {INK}; background: {LIME}; padding: 8px 26px; border-radius: 34px; box-shadow: 0 10px 24px rgba(0,0,0,.3); }}
+      /* «зритель не успевает заскучать»: размытый зал, затемнение, эмодзи Apple */
+      .vbg {{ inset: 0; z-index: 15; overflow: hidden; }}
+      .vbg .noise {{ mix-blend-mode: screen; opacity: .35; }}
+      .viewer {{ inset: 0; z-index: 16; }}
+      .viewer .box {{ position: absolute; left: 80px; right: 80px; top: 560px; display: flex; flex-direction: column; align-items: center; }}
+      .viewer .sub {{ font: 500 58px/1.15 SFPro; color: rgba(255,255,255,.85); letter-spacing: -.5px; text-align: center; }}
+      .viewer .big {{ margin-top: 14px; font: 700 110px/1 Neutral; color: #fff; text-transform: uppercase; white-space: nowrap; }}
+      .viewer .big.lime {{ color: {LIME}; filter: {GLOW_LIME}; }}
+      .viewer .lab {{ margin-top: 30px; font: 500 52px SFPro; color: {INK}; background: {LIME}; padding: 10px 36px; border-radius: 44px; }}
+      .emo {{ position: relative; font: 230px/1 "Apple Color Emoji"; margin-bottom: 30px; }}
+      .emo .x {{ position: absolute; left: -6%; right: -6%; top: 47%; height: 18px; border-radius: 9px; background: #FF3B3B;
+                 box-shadow: 0 0 18px rgba(255,59,59,.7); transform: rotate(-24deg); transform-origin: 50% 50%; }}
+      .card {{ position: absolute; inset: 0; border-radius: 26px; overflow: hidden; background: #fff;
+               box-shadow: 0 24px 50px rgba(0,0,0,.25), inset 0 0 0 4px #fff; border: 6px solid #fff; }}
+      .card img {{ width: 100%; height: 328px; object-fit: cover; display: block; }}
+      .card .cap {{ height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #fff;
+                    font: 500 25px/1.1 SFPro; color: #2b2c28; letter-spacing: -.3px; white-space: nowrap; text-align: center; }}
+      .card .cap small {{ font-size: 20px; color: #6b6d66; }}
+"""
+
+# вырезка паузы: времена клипов и анимаций переводим в время ролика
+tw = [re.sub(r",(\d+(?:\.\d+)?)\);$", lambda g: f",{remap(float(g[1])):.3f});", x, flags=re.M) for x in tw]   # re.M: rise_at даёт несколько строк
+fix = lambda g: f'data-start="{remap(float(g[1])):.3f}" data-duration="{remap(float(g[1]) + float(g[2])) - remap(float(g[1])):.3f}"'
+h = [re.sub(r'data-start="([\d.]+)" data-duration="([\d.]+)"', fix, x) for x in h]
+TOTAL = remap(DUR)
+FRAG = os.environ.get("FRAG")             # «начало,длина»: собрать только этот отрезок (для быстрых превью)
+BASE, TAIL = "assets/base.mp4", ""
+if FRAG:
+    F0, FL = map(float, FRAG.split(","))
+    kept = []
+    for x in h:
+        g = re.search(r'data-start="([\d.]+)" data-duration="([\d.]+)"', x)
+        a, b = float(g[1]), float(g[1]) + float(g[2])
+        if b > F0 and a < F0 + FL:
+            na, nb = max(a, F0) - F0, min(b, F0 + FL) - F0
+            kept.append(x.replace(g[0], f'data-start="{na:.3f}" data-duration="{nb - na:.3f}"'))
+    # внешний таймлайн прокручивает основной с F0: все анимации и счётчики остаются на своих местах
+    h, TOTAL, BASE, TAIL = kept, FL, "assets/base_frag.mp4", (
+        f"const outer = gsap.timeline({{paused:true}}); outer.add(tl.tweenFromTo({F0}, {F0 + FL}, {{ease:'none', duration:{FL}}}), 0);")
+html = f"""<!doctype html>
+<html lang="ru" data-resolution="portrait">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+      html, body {{ width: 1080px; height: 1920px; overflow: hidden; background: #000; }}
+{css}
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="{TOTAL:.3f}" data-width="1080" data-height="1920">
+      <video id="a-roll" class="clip" src="{BASE}" playsinline data-start="0" data-duration="{TOTAL:.3f}" data-track-index="0"
+        data-has-audio="true" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>
+      {chr(10).join("      " + x for x in h)}
+    </div>
+    <script>
+      const tl = gsap.timeline({{ paused: true }});
+{chr(10).join("      " + x for x in tw)}
+      {TAIL}
+      window.__timelines = window.__timelines || {{}};
+      window.__timelines["main"] = {"outer" if FRAG else "tl"};
+    </script>
+  </body>
+</html>
+"""
+(WORK / "hf/index.html").write_text(html)
+print("графика:", len(h), "блоков,", len(tw), "анимаций")

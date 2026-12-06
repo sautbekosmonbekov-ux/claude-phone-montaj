@@ -1,0 +1,73 @@
+"""Субтитры «Гастро» по нарезке пользователя в CapCut: по 1–2 слова, без знаков препинания.
+Слова — whisper по копии таймлайна (cc_cut/ref16k.json), опечатки исправлены вручную.
+→ ../Субтитры_Гастро.srt и subs.json (для CapCut и рендера). Запуск: python3 work/subs.py"""
+import json, pathlib, re
+
+W = pathlib.Path(__file__).resolve().parent
+FIX = {"ешьте": "ешьте", "все": "всё", "полезно,": "полезное,", "туберкулеза,": "туберкулёза,", "сальмонолеза,": "сальмонеллёза,",
+       "Мяса": "Мясо", "четко": "чётко", "благосразумны,": "благоразумны,", "-под": "‑под", "-первых,": "‑первых,", "-за": "‑за"}
+SHORT_X = {"из‑за"}
+KEEP_VSE = {(12, 13.32), (15, 17.68), (17, 27.30)}       # «все витамины», «все полезные», «вся рыба» — без ё
+SHORT = 3                                                  # слова до 3 букв приклеиваем к следующему
+words = []
+for s in json.load(open(W / "cc_cut/ref16k.json"))["segments"]:
+    for w in s["words"]:
+        t = w["word"].strip()
+        if t == "все" and any(abs(w["start"] - x) < .01 for _, x in KEEP_VSE):
+            pass
+        else:
+            t = FIX.get(t, t)
+        words.append({"t": t, "s": w["start"], "e": w["end"]})
+# «из‑под», «во‑первых», «из‑за» — склеить в одно слово
+i = 0
+while i < len(words) - 1:
+    if words[i + 1]["t"].startswith("‑"):
+        words[i]["t"] += words[i + 1]["t"]; words[i]["e"] = words[i + 1]["e"]; del words[i + 1]
+    else:
+        i += 1
+
+clean = lambda t: re.sub(r"[.,!?—]", "", t)
+chunks, cur = [], []
+for k, w in enumerate(words):
+    if cur and len(" ".join(clean(x["t"]) for x in cur + [w])) > 17:      # не длиннее ~17 знаков
+        carry = []
+        while len(cur) > 1 and (len(clean(cur[-1]["t"])) <= SHORT or cur[-1]["t"] in SHORT_X) and not re.search(r"[.,!?]$", cur[-1]["t"]):
+            carry.insert(0, cur.pop())                                       # короткие слова в конце («не», «на», «из‑за») — к следующему
+        chunks.append({"text": " ".join(clean(x["t"]) for x in cur), "s": cur[0]["s"], "e": cur[-1]["e"]}); cur = carry
+    cur.append(w)
+    txt = " ".join(clean(x["t"]) for x in cur)
+    last = clean(w["t"])
+    nxt = words[k + 1] if k + 1 < len(words) else None
+    end_phrase = bool(re.search(r"[.,!?]$", w["t"])) or nxt is None or nxt["s"] - w["e"] > .25
+    short = len(last) <= SHORT and not end_phrase
+    if not short and (len(cur) >= 2 or end_phrase or len(last) >= 9 or (nxt and len(txt) + 1 + len(clean(nxt["t"])) > 18)):
+        chunks.append({"text": txt, "s": cur[0]["s"], "e": w["e"]}); cur = []
+if cur:
+    chunks.append({"text": " ".join(clean(x["t"]) for x in cur), "s": cur[0]["s"], "e": cur[-1]["e"]})
+for a, b in zip(chunks, chunks[1:]):                       # «из‑за» в конце куска — к следующему
+    ws = a["text"].split()
+    if len(ws) > 1 and ws[-1] in SHORT_X:
+        a["text"] = " ".join(ws[:-1]); b["text"] = ws[-1] + " " + b["text"]
+        b["s"] = next(w["s"] for w in words if w["t"].startswith(ws[-1]) and a["s"] <= w["s"] <= b["s"]); a["e"] = b["s"]
+i = 0                                                      # одинокое короткое слово («что», «того») — к соседу
+while i < len(chunks):
+    c = chunks[i]
+    if len(c["text"]) <= 4 and " " not in c["text"]:
+        if i + 1 < len(chunks) and chunks[i + 1]["s"] - c["e"] < .25 and len(c["text"]) + len(chunks[i + 1]["text"]) < 21 and c["text"] not in ("бред", "еды", "суши"):
+            chunks[i + 1]["text"] = c["text"] + " " + chunks[i + 1]["text"]; chunks[i + 1]["s"] = c["s"]; del chunks[i]; continue
+        if i and not c["text"][0].isupper() and c["s"] - chunks[i - 1]["e"] < .25 and len(c["text"]) + len(chunks[i - 1]["text"]) < 21 and c["text"] not in ("бред", "еды", "суши"):
+            chunks[i - 1]["text"] += " " + c["text"]; chunks[i - 1]["e"] = c["e"]; del chunks[i]; continue
+    i += 1
+for a, b in zip(chunks, chunks[1:]):                      # держим субтитр до следующего, если пауза короткая
+    a["e"] = b["s"] if b["s"] - a["e"] < .35 else a["e"] + .12
+chunks[-1]["e"] = min(51.7, chunks[-1]["e"] + .15)
+for c in chunks:
+    c["s"], c["e"] = round(c["s"], 3), round(c["e"], 3)
+
+ts = lambda t: f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{int(t % 60):02d},{int(round(t % 1 * 1000)):03d}"
+srt = "\n".join(f"{i + 1}\n{ts(c['s'])} --> {ts(c['e'])}\n{c['text']}\n" for i, c in enumerate(chunks))
+(W.parent / "Субтитры_Гастро.srt").write_text(srt, encoding="utf-8")
+json.dump(chunks, open(W / "subs.json", "w"), ensure_ascii=False, indent=1)
+print(len(chunks), "субтитров")
+print(" | ".join(c["text"] for c in chunks))
+json.dump(words, open(W / "words.json", "w"), ensure_ascii=False, indent=0)
