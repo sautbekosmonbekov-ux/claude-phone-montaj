@@ -21,7 +21,7 @@ const sample: Timeline = {
 
 export const Root: React.FC = () => (
   <>
-  <Composition id="Explainer" component={Explainer} width={1080} height={1920} fps={30} durationInFrames={EXPLAINER_SECONDS * 30} />
+  <Composition id="Explainer" component={Explainer} width={1080} height={1920} fps={30} durationInFrames={Math.round(EXPLAINER_SECONDS * 30)} />
   <Composition
     id="Montage"
     component={Montage}

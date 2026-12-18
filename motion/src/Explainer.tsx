@@ -192,7 +192,7 @@ const S = 30; // fps
 
 export const SCENES: { len: number; render: (d: number) => React.ReactNode }[] = [
   // 1 — hook
-  { len: 5, render: (d) => (
+  { len: 6.0, render: (d) => (
     <Scene n={1} dur={d}>
       <Title parts={["Жылкы", { a: "тик туруп" }, "уктай алат"]} size={96} />
       <Sub text="Муну билесизби? 🤔" y={420} delay={20} size={40} />
@@ -200,35 +200,35 @@ export const SCENES: { len: number; render: (d: number) => React.ReactNode }[] =
         <Path d="M 640 500 L 545 790 L 600 1030" delay={30} />
         <Path d="M 1260 600 L 1210 840 L 1230 1030" delay={36} />
       </Stage>
-      <Card x={70} y={1450} w={600} label="БҮГҮН" delay={44}>Жылкынын <A>6</A> өзгөчөлүгү</Card>
+      <Card x={70} y={1450} w={600} label="БҮГҮН" delay={110}>Жылкынын <A>6</A> өзгөчөлүгү</Card>
     </Scene>
   ) },
   // 2 — eye
-  { len: 12, render: (d) => (
+  { len: 11.75, render: (d) => (
     <Scene n={2} dur={d}>
       <Title parts={[{ a: "Көзү" }, "— капталында"]} />
       <Sub text="Тегерегин дээрлик түгөл көрөт" y={300} />
       <Stage src={HEAD} y={400} h={620} inset={70} radius={28} from={{ cx: 1000, cy: 330, s: 0.62 }} to={{ cx: 960, cy: 260, s: 0.8 }} dur={d}>
         <Ring x={960} y={176} r={110} delay={30} n={1} />
       </Stage>
-      <Vision cy={1300} delay={80} />
-      <Card x={70} y={1580} w={940} label="ЭСКЕРТҮҮ" delay={170} accent>Түз артын гана көрбөйт — <A>артынан жакындаба!</A></Card>
+      <Vision cy={1300} delay={135} />
+      <Card x={70} y={1580} w={940} label="ЭСКЕРТҮҮ" delay={262} accent>Түз артын гана көрбөйт — <A>артынан жакындаба!</A></Card>
     </Scene>
   ) },
   // 3 — teeth
-  { len: 8, render: (d) => (
+  { len: 8.1, render: (d) => (
     <Scene n={3} dur={d}>
       <Title parts={[{ a: "Тиши" }, "жашын айтат"]} />
       <Stage src={HEAD} y={330} h={640} inset={70} radius={28} from={{ cx: 1180, cy: 720, s: 0.66 }} to={{ cx: 1200, cy: 740, s: 0.78 }} dur={d}>
         <Path d="M 720 525 L 1700 725 L 1700 965 L 735 705 Z" delay={20} dur={30} sw={14} />
       </Stage>
-      <Card x={70} y={1030} w={455} label="АЙГЫР" delay={40}><span style={{ fontFamily: F.black, fontSize: 64, color: ACC }}>40–44</span> тиш</Card>
-      <Card x={555} y={1030} w={455} label="БЭЭ" delay={50}><span style={{ fontFamily: F.black, fontSize: 64, color: ACC }}>36–40</span> тиш</Card>
-      <Sub text="Тишине карап жылкынын жашын билишет" y={1300} delay={80} color="#fff" />
+      <Card x={70} y={1030} w={455} label="АЙГЫР" delay={55}><span style={{ fontFamily: F.black, fontSize: 64, color: ACC }}>40–44</span> тиш</Card>
+      <Card x={555} y={1030} w={455} label="БЭЭ" delay={72}><span style={{ fontFamily: F.black, fontSize: 64, color: ACC }}>36–40</span> тиш</Card>
+      <Sub text="Тишине карап жылкынын жашын билишет" y={1300} delay={176} color="#fff" />
     </Scene>
   ) },
   // 4 — hooves
-  { len: 8, render: (d) => (
+  { len: 7.75, render: (d) => (
     <Scene n={4} dur={d}>
       <Title parts={[{ a: "Туягы" }, "токтобой өсөт"]} />
       <Stage src={BODY} y={400} h={820} from={{ cx: 960, cy: 700, s: 0.72 }} to={{ cx: 850, cy: 860, s: 0.9 }} dur={d}>
@@ -237,25 +237,25 @@ export const SCENES: { len: number; render: (d: number) => React.ReactNode }[] =
         <Ring x={1150} y={1090} r={56} delay={42} n={3} sw={9} />
         <Ring x={1265} y={1100} r={56} delay={48} n={4} sw={9} />
       </Stage>
-      <Card x={70} y={1300} w={940} label="ТЫРМАК СЫЯКТУУ" delay={60}>Өмүр бою өсөт — айына <A>≈ 1 см</A></Card>
-      <Card x={70} y={1520} w={940} delay={90}>Ошондуктан <A>тазалап, такалап</A> турушат</Card>
+      <Card x={70} y={1300} w={940} label="ТЫРМАК СЫЯКТУУ" delay={45}>Өмүр бою өсөт — айына <A>≈ 1 см</A></Card>
+      <Card x={70} y={1520} w={940} delay={152}>Ошондуктан <A>тазалап, такалап</A> турушат</Card>
     </Scene>
   ) },
   // 5 — heart
-  { len: 8, render: (d) => (
+  { len: 7.5, render: (d) => (
     <Scene n={5} dur={d}>
       <Title parts={[{ a: "Жүрөгү" }]} />
       <BigNum delay={14}><div style={{ position: "absolute", left: 70, top: 280, fontFamily: F.black, fontSize: 150, color: "#fff", lineHeight: 1 }}>4–5 <span style={{ color: ACC }}>кг</span></div></BigNum>
       <Stage src={BODY} y={480} h={820} from={{ ...BODY_FULL, s: 0.7 }} to={{ cx: 1150, cy: 540, s: 1.05 }} dur={d}>
         <Glow x={1170} y={560} rx={120} ry={110} delay={24} color="#FF3B4E" beat={4} />
       </Stage>
-      <Card x={70} y={1380} w={940} label="ЧУРКАГАНДА" delay={70}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: 18 }}>мүнөтүнө <span style={{ fontFamily: F.black, fontSize: 80, color: ACC, minWidth: 190 }}><CounterInline to={200} delay={80} />+</span> жолу согот</div>
+      <Card x={70} y={1380} w={940} label="ЧУРКАГАНДА" delay={128}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 18 }}>мүнөтүнө <span style={{ fontFamily: F.black, fontSize: 80, color: ACC, minWidth: 190 }}><CounterInline to={200} delay={135} />+</span> жолу согот</div>
       </Card>
     </Scene>
   ) },
   // 6 — sleep
-  { len: 8, render: (d) => (
+  { len: 8.15, render: (d) => (
     <Scene n={6} dur={d}>
       <Title parts={[{ a: "Уйкусу" }, "— тик туруп"]} />
       <Stage src={BODY} y={330} h={800} from={{ ...BODY_FULL, s: 0.68 }} to={{ ...BODY_FULL, s: 0.74 }} dur={d}>
@@ -264,24 +264,24 @@ export const SCENES: { len: number; render: (d: number) => React.ReactNode }[] =
         <Ring x={545} y={790} r={50} delay={44} sw={8} />
         <Ring x={1210} y={840} r={50} delay={50} sw={8} />
       </Stage>
-      <Pill y={1150} delay={60}>🔒 Буттары өзүнөн өзү бекийт</Pill>
-      <Card x={70} y={1320} w={455} label="1 · ТИК ТУРУП" delay={90}>жеңил уйку</Card>
-      <Card x={555} y={1320} w={455} label="2 · ЖАТЫП" delay={110} accent><A>терең</A> уйку</Card>
+      <Pill y={1150} delay={112}>🔒 Буттары өзүнөн өзү бекийт</Pill>
+      <Card x={70} y={1320} w={455} label="1 · ТИК ТУРУП" delay={176}>жеңил уйку</Card>
+      <Card x={555} y={1320} w={455} label="2 · ЖАТЫП" delay={192} accent><A>терең</A> уйку</Card>
     </Scene>
   ) },
   // 7 — stomach
-  { len: 7, render: (d) => (
+  { len: 6.35, render: (d) => (
     <Scene n={7} dur={d}>
       <Title parts={["Жылкы", { a: "куса албайт" }]} />
       <Sub text="Ашказаны бир гана жакка иштейт" y={300} />
       <Stage src={BODY} y={400} h={820} from={{ ...BODY_FULL, s: 0.7 }} to={{ cx: 960, cy: 520, s: 0.95 }} dur={d}>
         <Glow x={930} y={510} rx={190} ry={130} delay={26} color={ACC} />
       </Stage>
-      <Card x={70} y={1340} w={940} label="⚠ ЭСКЕРТҮҮ" delay={70} accent>Бузулган жем ал үчүн <A>өтө коркунучтуу</A></Card>
+      <Card x={70} y={1340} w={940} label="⚠ ЭСКЕРТҮҮ" delay={85} accent>Бузулган жем ал үчүн <A>өтө коркунучтуу</A></Card>
     </Scene>
   ) },
   // 8 — outro
-  { len: 8, render: (d) => (
+  { len: 7.35, render: (d) => (
     <Scene n={8} dur={d}>
       <Stage src={BODY} y={190} h={860} from={{ cx: 1010, cy: 540, s: 0.64 }} to={{ cx: 1010, cy: 540, s: 0.68 }} dur={d}>
         <Ring x={1590} y={150} r={60} delay={10} sw={8} />
@@ -290,10 +290,10 @@ export const SCENES: { len: number; render: (d: number) => React.ReactNode }[] =
         <Path d="M 640 500 L 545 790 L 600 1030" delay={28} sw={20} />
         <Path d="M 1260 600 L 1210 840 L 1230 1030" delay={32} sw={20} />
       </Stage>
-      <Sub text="Элибизде айтылгандай:" y={1080} delay={30} size={40} center />
-      <Title parts={["Ат —", "эр", { a: "канаты." }]} y={1150} size={110} delay={40} center />
-      <Sub text="Сиздин айылда эң күлүк ат кимдики?" y={1400} delay={80} size={42} center color="#fff" />
-      <Pill y={1530} delay={110}>💬 Комментарийге жазыңыз</Pill>
+      <Sub text="Элибизде айтылгандай:" y={1080} delay={6} size={40} center />
+      <Title parts={["Ат —", "эр", { a: "канаты." }]} y={1150} size={110} delay={12} center />
+      <Sub text="Сиздин айылда эң күлүк ат кимдики?" y={1400} delay={62} size={42} center color="#fff" />
+      <Pill y={1530} delay={132}>💬 Комментарийге жазыңыз</Pill>
     </Scene>
   ) },
 ];
@@ -318,9 +318,10 @@ export const Explainer: React.FC = () => {
   return (
     <AbsoluteFill style={{ background: `radial-gradient(120% 70% at 50% 45%, #0F1734 0%, ${BG} 70%)` }}>
       {SCENES.map((s, i) => {
-        const from = start * S;
+        const from = Math.round(start * S);
         start += s.len;
-        return <Sequence key={i} from={from} durationInFrames={s.len * S}>{s.render(s.len * S)}</Sequence>;
+        const dur = Math.round(start * S) - from;
+        return <Sequence key={i} from={from} durationInFrames={dur}>{s.render(dur)}</Sequence>;
       })}
     </AbsoluteFill>
   );
