@@ -1,6 +1,7 @@
 import React from "react";
 import { Composition } from "remotion";
 import { Montage, Timeline } from "./Montage";
+import { Explainer, EXPLAINER_SECONDS } from "./Explainer";
 
 // Props come from work/timeline.json (passed with --props). Size/length come from the timeline itself.
 const sample: Timeline = {
@@ -19,6 +20,8 @@ const sample: Timeline = {
 };
 
 export const Root: React.FC = () => (
+  <>
+  <Composition id="Explainer" component={Explainer} width={1080} height={1920} fps={30} durationInFrames={EXPLAINER_SECONDS * 30} />
   <Composition
     id="Montage"
     component={Montage}
@@ -34,4 +37,5 @@ export const Root: React.FC = () => (
       durationInFrames: Math.max(1, Math.round(props.duration * props.fps)),
     })}
   />
+  </>
 );
